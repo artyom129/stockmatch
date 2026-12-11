@@ -1,1 +1,195 @@
+<div align="center">
+
 # stockmatch
+
+**Stock reconciliation for sellers who keep their books in 1C and sell on Ozon and Wildberries.**
+It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
+
+[![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
+![version](https://img.shields.io/badge/version-v1.0-1F2A2E)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
+![1C](https://img.shields.io/badge/1C-8.3-F2C200)
+![license](https://img.shields.io/badge/license-MIT-lightgrey)
+
+**Language:** **English** · [Русский](README.ru.md) · [Қазақша](README.kk.md)
+
+</div>
+
+![A reconciliation run: shortages and surpluses in rubles, one strip per channel and the largest shortages as shelf tags](docs/screenshots/run.webp)
+
+## What's new
+
+<details open>
+<summary><b>v1.0</b></summary>
+
+- Reads the 1C “Остатки товаров” report exactly as 1C saves it (warehouse groups, two-row header, totals) and the stockmatch export from 1C
+- Reads Ozon FBO and Wildberries stock exports and a shelf count, and recognises each format by its headers
+- Matches by remembered pair, article and barcode. A match by name alone goes to a review queue
+- Shortage, surplus, missing and unknown products per channel, valued at 1C cost
+- Excel report, CSV, JSON and a correction file for the 1C “Пересчёт товаров” document
+- Web panel: a strip per channel, the largest shortages, a review queue that remembers decisions
+- Code of a 1C external processor that exports stock in one click (УТ 11, КА 2, ERP 2, Бухгалтерия 3.0)
+- Demo with 1 500 products and a known answer: all 3 589 lines get the right status
+
+</details>
+
+## The problem
+
+The 1C balance, the marketplace dashboards and the shelf never quite agree. Ozon shows 23 mugs, 1C says 26, the count sheet says 21. Finding the wrong product takes an evening in Excel, and the files cannot even agree on how to write an article: `KR-350`, `kr 350`, `КR-350` with a Cyrillic К, or a barcode that Excel turned into `4.60123E+12`.
+
+stockmatch gets through that evening in about a second.
+
+## What it does
+
+| | |
+|---|---|
+| **Reads real exports** | 1C reports with titles, filters, warehouse groups, two-row headers and “Итого” lines. Ozon FBO stock with reserve, Wildberries stock with “on the way to client”, any shelf count with a barcode or an article. CSV in UTF-8 or Windows-1251 with `;`, `,` or tab, and `.xlsx` |
+| **Cleans keys** | Articles lose case, spaces and dashes, Cyrillic look-alikes become Latin (`АВ-100` = `AB-100`). Barcodes get back the leading zero Excel removed, and `1 234,50` reads as a number |
+| **Matches carefully** | Remembered pair, then article, then barcode. A name match is never final: it goes to review, one channel product per 1C product, and sizes must agree (`350 мл` is not `450 мл`) |
+| **Knows the warehouses** | Ozon is compared with the 1C warehouse called Ozon, Wildberries with the WB one, the count with the warehouse that is left or the ones the count file names. Any of it can be set by hand |
+| **Counts money** | Every difference is valued at 1C cost. Shortages, surpluses and rows a channel did not list at all are added up separately |
+| **Hands back files** | Excel report, CSV, JSON, and a correction CSV in Windows-1251 for the 1C “Пересчёт товаров” document |
+| **Learns** | In the panel a person confirms or rejects each name match once. Confirmed pairs are used in every later run, rejected ones are not suggested again |
+
+## How a run works
+
+```mermaid
+flowchart LR
+    A["1C report or 1C export"] --> R[Readers]
+    B["Ozon FBO stock"] --> R
+    C["Wildberries stock"] --> R
+    D["Shelf count"] --> R
+    R --> N["Clean articles, barcodes, numbers"]
+    N --> W["Pick the 1C warehouse for each channel"]
+    W --> M{"Match"}
+    M -->|pair, article, barcode| Q["Compare quantities"]
+    M -->|similar name only| V["Review queue"]
+    M -->|nothing| X["Not in 1C"]
+    Q --> S["Match, shortage, surplus, missing"]
+    S --> O["Excel, CSV, JSON, 1C correction"]
+    V --> O
+    X --> O
+```
+
+| Status | Meaning |
+|---|---|
+| Match | Quantities agree within the tolerance you set |
+| Shortage | The channel has fewer units than 1C |
+| Surplus | The channel has more units than 1C |
+| Missing in channel | 1C has stock on that warehouse, the channel file has no row for the product |
+| Not in 1C | The channel lists a product that matches nothing in 1C |
+| Needs review | Only the name is similar. A person decides |
+
+## Quick start
+
+```bash
+git clone https://github.com/artyom129/stockmatch.git
+cd stockmatch
+python -m venv .venv
+.venv\Scripts\activate            # macOS / Linux: source .venv/bin/activate
+pip install -e .
+```
+
+Demo data with a known answer:
+
+```bash
+stockmatch demo --out demo
+```
+
+```text
+channel          checked   match   short    over  missing  not 1C  review      shortage ₽      surplus ₽      missing ₽
+-----------------------------------------------------------------------------------------------------------------------
+Physical count      1486    1347      73      53       13       0       0      355 452.78     261 329.48   1 899 486.11
+Ozon                 988     893      42      24       15       6       8      152 160.60      81 207.39     923 534.76
+Wildberries         1115    1032      47      30        0       6       0      241 382.84     122 217.17           0.00
+done in 1.11 s
+```
+
+Your own files:
+
+```bash
+stockmatch run --onec ostatki.xlsx --ozon ozon.csv --wb wb.xlsx --count pereschet.csv -o report.xlsx
+```
+
+The panel:
+
+```bash
+stockmatch serve            # http://127.0.0.1:8000, “Try demo data” fills it in a few seconds
+```
+
+### Options
+
+| Flag | What it does |
+|---|---|
+| `--map ozon="Склад Ozon"` | The 1C warehouse for a channel, when its name does not say Ozon, WB or Wildberries. Several: `"A\|B"` |
+| `--tolerance 1`, `--tolerance-pct 2` | Ignore small differences, in units or in percent of the 1C quantity |
+| `--no-reserved`, `--no-transit` | Do not count Ozon reserve or Wildberries “on the way to client” as stock |
+| `--aliases aliases.csv` | Known pairs `source;channel_article;onec_article`, see [examples/aliases.csv](examples/aliases.csv) |
+| `--csv`, `--json`, `--correction` | Extra outputs. The correction file is written whenever the run has a count |
+| `--fail-on-diff` | Exit code 2 when there are differences, for a nightly job. Code 1 means a file could not be read |
+
+## Getting stock out of 1C
+
+Two ways, both described in [onec/README.md](onec/README.md) (in Russian, for whoever works in 1C):
+
+1. The standard “Остатки товаров” report saved as `.xlsx`. Nothing changes in 1C.
+2. An external processor, code in [onec/ВыгрузкаОстатковStockmatch.bsl](onec/ВыгрузкаОстатковStockmatch.bsl). One click writes `sku;barcode;name;warehouse;qty;unit;cost`. It reads `ТоварыНаСкладах` in УТ 11, КА 2 and ERP 2, and account 41.01 in Бухгалтерия 3.0.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/lines.webp" alt="Every line with its status, quantities and value, filtered to problems"></td>
+    <td><img src="docs/screenshots/review.webp" alt="Name-only matches waiting for a person, with the 1C barcode drawn from its code"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/home.webp" alt="New run: four file slots and recent runs"></td>
+    <td align="center"><img src="docs/screenshots/mobile.webp" alt="The run page on a phone" width="220"></td>
+  </tr>
+</table>
+
+Each channel gets a strip that reads like a barcode: products in article order, one bar per group, thick coloured bars where something is off. The shelf tags under “Largest shortages” carry a real EAN-13 drawn from the product's own code.
+
+## Accuracy and speed
+
+`stockmatch demo` builds four files the way they arrive in real life: a grouped 1C report in Excel, an Ozon CSV with lower-case offers split over two warehouses, a Wildberries workbook where barcodes are numbers and some vendor codes are empty, a count sheet in Windows-1251. It mixes in Cyrillic articles, re-listed offers with reworded titles, uncounted shelves and products 1C never saw, and writes `expected.json` with the right status for every product.
+
+On 1 500 products that is 3 589 lines, and stockmatch gets every one right. A test checks it on every push, including under different `PYTHONHASHSEED` values, so the answer does not depend on hash order. A full run takes about 1.1 s on an Intel i7-3612QM.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+python -m pytest -q
+ruff check src tests
+```
+
+105 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, and the demo with its known answer. GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13.
+
+## Project structure
+
+```text
+src/stockmatch/
+├── normalize.py     articles, barcodes, numbers, name similarity
+├── tables.py        CSV and Excel loading, header search
+├── readers.py       1C, Ozon, Wildberries and count formats
+├── reconcile.py     warehouses, matching, statuses
+├── report.py        summary, Excel, CSV, JSON, 1C correction
+├── demo.py          demo files with a known answer
+├── cli.py           run, demo, serve
+└── web/             FastAPI panel, SQLite store, SVG strip and EAN-13
+onec/                1C export processor code and instructions
+examples/            small sample files, aliases, expected answer
+tests/               pytest suite
+```
+
+## Limits
+
+- The 1C processor is written for standard УТ 11 and Бухгалтерия 3.0 and has not yet run in a working base. Newer УТ releases keep prices in `ЦеныНоменклатуры25`; the query names one register, so it is a one-word change.
+- Old `.xls` files are refused with a hint to save them as `.xlsx`.
+- The panel has no login. It is meant for the seller's own computer or a company network.
+
+## License
+
+MIT, [Koncha Artyom](https://github.com/artyom129).

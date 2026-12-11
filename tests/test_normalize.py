@@ -92,6 +92,8 @@ def test_barcode_gtin14_with_zero_and_empty():
 def test_variant_tokens():
     assert variant_tokens("Кружка 350 мл белая") == {"350"}
     assert variant_tokens("Футболка оверсайз XL") == {"xl"}
+    assert variant_tokens("Плед флисовый 130x170") == {"130", "170"}
+    assert variant_tokens("Полотенце 70х140 серое") == {"70", "140"}
 
 
 def test_name_similarity_identical_and_variant_penalty():

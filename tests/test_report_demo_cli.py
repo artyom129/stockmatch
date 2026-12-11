@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from conftest import onec, row, write_csv
@@ -67,19 +68,48 @@ def test_json_and_csv(small_result, tmp):
     assert text.splitlines()[0].startswith("Channel;Status;Article")
 
 
-def test_demo_known_answer_is_found_exactly(tmp):
-    paths = generate(tmp, seed=3, size=600)
+def check_known_answer(paths) -> None:
     result = run_files(paths["onec"], paths["ozon"], paths["wb"], paths["count"])
     expected = json.loads(paths["expected"].read_text(encoding="utf-8"))
     got: dict[str, dict[str, str]] = {}
+    lines_per_channel: dict[str, int] = {}
     for line in result.lines:
         key = line.channel_sku if line.status is Status.NOT_IN_ONEC else line.sku
         got.setdefault(line.channel.value, {})[sku_key(key)] = line.status.value
+        lines_per_channel[line.channel.value] = lines_per_channel.get(line.channel.value, 0) + 1
     for channel, items in expected.items():
         want = {sku_key(k): v for k, v in items.items()}
         assert got[channel] == want, channel
+        # One line per product: a wrong name match would add a second line.
+        assert lines_per_channel[channel] == len(items), channel
+
+
+def test_demo_known_answer_is_found_exactly(tmp):
+    paths = generate(tmp, seed=3, size=600)
+    check_known_answer(paths)
+    expected = json.loads(paths["expected"].read_text(encoding="utf-8"))
     kinds = {v for items in expected.values() for v in items.values()}
     assert kinds == {s.value for s in Status}
+
+
+@pytest.mark.parametrize("hash_seed", ["0", "1", "7", "123"])
+def test_known_answer_does_not_depend_on_hash_order(tmp, hash_seed):
+    """Name ties used to be broken by set order, which changes with PYTHONHASHSEED."""
+    import os
+    import subprocess
+    import sys
+
+    script = (
+        "import sys; sys.path.insert(0, 'tests'); from pathlib import Path;"
+        "from stockmatch.demo import generate;"
+        "from test_report_demo_cli import check_known_answer;"
+        f"check_known_answer(generate(Path(r'{tmp}'), seed=7, size=1500))"
+    )
+    env = {**os.environ, "PYTHONHASHSEED": hash_seed}
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run([sys.executable, "-c", script], cwd=root, env=env,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 def test_demo_is_deterministic(tmp):

@@ -123,12 +123,14 @@ def trigrams(text: str) -> set[str]:
     return {padded[i:i + 3] for i in range(len(padded) - 2)}
 
 
-_VARIANT_TOKEN = re.compile(r"\b(\d+[.,]?\d*|xxs|xs|s|m|l|xl|xxl|xxxl)\b")
+_VARIANT_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_VARIANT_SIZE = re.compile(r"\b(xxs|xs|s|m|l|xl|xxl|xxxl)\b")
 
 
 def variant_tokens(name: str) -> set[str]:
-    """Sizes and numbers in a name: "350", "l", "xl"."""
-    return set(_VARIANT_TOKEN.findall(name_key(name)))
+    """Sizes and numbers in a name: "350", "70", "140" (from "70x140"), "xl"."""
+    key = name_key(name)
+    return set(_VARIANT_NUMBER.findall(key)) | set(_VARIANT_SIZE.findall(key))
 
 
 def name_similarity(a: str, b: str) -> float:

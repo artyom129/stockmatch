@@ -113,7 +113,12 @@ def resolve_warehouses(products: dict[str, Product], channels: dict[Source, list
         if counted and counted <= set(by_fold):
             result[Source.COUNT] = sorted(by_fold[c] for c in counted)
         else:
+            # Marketplace warehouses are never the counted shelf, even when that
+            # marketplace has no file in this run.
             taken = {w for ws in result.values() for w in ws}
+            taken |= {w for w in all_warehouses
+                      if any(_word_in(h, w.casefold())
+                             for hints in MARKETPLACE_HINTS.values() for h in hints)}
             rest = [w for w in all_warehouses if w not in taken]
             if len(rest) != 1:
                 raise InputError(
@@ -158,24 +163,34 @@ class Matcher:
             return Match(self.by_barcode[row.barcode], "barcode")
         return None
 
-    def fuzzy(self, row: StockRow, taken: set[str]) -> Match | None:
+    def fuzzy(self, row: StockRow, taken: set[str],
+              stocked: set[str] | None = None) -> Match | None:
+        """Best product by name similarity, or None.
+
+        Ties are broken the same way every run: a product that 1C holds on this
+        channel's warehouse wins (a re-listed offer is most likely the product
+        1C expects there), then the lower article.
+        """
         if not row.name:
             return None
         votes: dict[str, int] = defaultdict(int)
         for gram in trigrams(name_key(row.name)):
             for key in self.index.get(gram, ()):
                 votes[key] += 1
-        candidates = sorted(votes, key=lambda k: -votes[k])[:25]
-        best, best_score = None, 0.0
+        candidates = sorted(votes, key=lambda k: (-votes[k], k))[:40]
         ext = external_key(row.sku or row.barcode)
+        stocked = stocked or set()
+        ranked = []
         for key in candidates:
             if key in taken or (row.source.value, ext, key) in self.rejections:
                 continue
-            score = name_similarity(row.name, self.products[key].name)
-            if score > best_score:
-                best, best_score = key, score
-        if best is not None and best_score >= self.threshold:
-            return Match(best, "name", round(best_score, 3))
+            score = round(name_similarity(row.name, self.products[key].name), 3)
+            ranked.append((-score, key not in stocked, key))
+        if not ranked:
+            return None
+        neg_score, _, best = min(ranked)
+        if -neg_score >= self.threshold:
+            return Match(best, "name", -neg_score)
         return None
 
 
@@ -254,11 +269,14 @@ def reconcile(onec_rows: list[StockRow], channels: dict[Source, list[StockRow]],
             groups[row.sku_key or row.barcode or name_key(row.name)].append(row)
         unmatched: list[list[StockRow]] = []
         reviewed: set[str] = set()
-        scored = sorted(((matcher.fuzzy(rows_[0], taken), rows_) for rows_ in groups.values()),
-                        key=lambda pair: -(pair[0].score if pair[0] else 0))
-        for match, rows_ in scored:
+        stocked = {key for key, product in products.items()
+                   if any(product.stock.get(w, ZERO) for w in warehouses)}
+        scored = sorted(((matcher.fuzzy(rows_[0], taken, stocked), name, rows_)
+                         for name, rows_ in groups.items()),
+                        key=lambda item: (-(item[0].score if item[0] else 0), item[1]))
+        for match, _, rows_ in scored:
             if match is not None and match.product_key in reviewed:
-                match = matcher.fuzzy(rows_[0], taken | reviewed)
+                match = matcher.fuzzy(rows_[0], taken | reviewed, stocked)
             if match is None:
                 unmatched.append(rows_)
                 continue

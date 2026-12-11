@@ -81,6 +81,13 @@ def test_count_warehouse_must_be_clear():
         reconcile(base, {Source.COUNT: [row(Source.COUNT, "A-1", 1)]})
 
 
+def test_count_skips_marketplace_warehouses_without_their_file():
+    base = [onec("A-1", 5), onec("A-1", 2, warehouse=OZ)]
+    result = reconcile(base, {Source.COUNT: [row(Source.COUNT, "A-1", 5)]})
+    assert result.warehouse_map[Source.COUNT] == ["Основной склад"]
+    assert statuses(result) == {"A-1": Status.MATCH}
+
+
 def test_count_per_warehouse_when_file_names_them():
     base = [onec("A-1", 5, warehouse="Склад 1"), onec("A-1", 7, warehouse="Склад 2"),
             onec("B-1", 2, warehouse="Склад 2")]
