@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from .models import Line, Match, Product, Result, Source, Status, StockRow
-from .normalize import name_key, name_similarity, trigrams
+from .normalize import barcode_key, name_key, name_similarity, sku_key, trigrams
 from .tables import InputError
 
 ZERO = Decimal(0)
@@ -28,6 +28,16 @@ class Options:
     fuzzy_threshold: float = 0.55
     warehouse_map: dict[Source, list[str]] = field(default_factory=dict)
     aliases: dict[tuple[str, str], str] = field(default_factory=dict)  # (source, key) -> product
+    # (source, channel key, product) pairs a person said are different products
+    rejections: set[tuple[str, str, str]] = field(default_factory=set)
+
+
+def external_key(value: str) -> str:
+    """Key under which a channel article or barcode is remembered in aliases."""
+    value = value.strip()
+    if value.isdigit() and len(value) >= 8:
+        return barcode_key(value)
+    return sku_key(value)
 
 
 def product_key_for(row: StockRow) -> str:
@@ -117,10 +127,11 @@ class Matcher:
     """Finds the 1C product for a channel row: alias, article, barcode, then name."""
 
     def __init__(self, products: dict[str, Product], aliases: dict[tuple[str, str], str],
-                 threshold: float):
+                 threshold: float, rejections: set[tuple[str, str, str]] | None = None):
         self.products = products
         self.aliases = aliases
         self.threshold = threshold
+        self.rejections = rejections or set()
         self.by_barcode: dict[str, str] = {}
         duplicates: set[str] = set()
         for product in products.values():
@@ -156,8 +167,9 @@ class Matcher:
                 votes[key] += 1
         candidates = sorted(votes, key=lambda k: -votes[k])[:25]
         best, best_score = None, 0.0
+        ext = external_key(row.sku or row.barcode)
         for key in candidates:
-            if key in taken:
+            if key in taken or (row.source.value, ext, key) in self.rejections:
                 continue
             score = name_similarity(row.name, self.products[key].name)
             if score > best_score:
@@ -196,7 +208,7 @@ def reconcile(onec_rows: list[StockRow], channels: dict[Source, list[StockRow]],
     warnings: list[str] = []
     products = build_products(onec_rows, warnings)
     warehouse_map = resolve_warehouses(products, channels, options.warehouse_map)
-    matcher = Matcher(products, options.aliases, options.fuzzy_threshold)
+    matcher = Matcher(products, options.aliases, options.fuzzy_threshold, options.rejections)
     lines: list[Line] = []
 
     for source, rows in channels.items():

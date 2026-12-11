@@ -112,6 +112,7 @@ def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, 
             roll = rng.random()
             actual = ozon_qty
             offer = item["sku"].lower()  # Ozon offer_id typed in lower case
+            listed = item
             status = Status.MATCH
             if roll < 0.04:
                 actual = max(ozon_qty - rng.randint(1, 3), 0)
@@ -123,15 +124,20 @@ def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, 
                 actual = None
                 status = Status.MISSING_IN_CHANNEL
             elif roll < 0.085:
-                offer = f"NEW-{index:05d}"  # seller renamed the offer: only the name is left
+                # The seller re-listed the product under a new offer and a reworded
+                # card title, so only a similar name is left to go on.
+                offer = f"NEW-{index:05d}"
+                title, *rest = item["name"].split(" ", 1)
+                listed = {**item, "name": f"{title} {rng.choice(['DemoHome', 'новинка'])} "
+                                          f"{rest[0] if rest else ''}".strip()}
                 status = Status.REVIEW
             if actual is not None:
                 reserved = rng.randint(0, min(actual, 3))
                 free = actual - reserved
                 first = rng.randint(0, free)
-                ozon_rows.append((offer, item, "ХОРУГВИНО_РФЦ", first, reserved))
+                ozon_rows.append((offer, listed, "ХОРУГВИНО_РФЦ", first, reserved))
                 if free - first:
-                    ozon_rows.append((offer, item, "ТВЕРЬ_РФЦ", free - first, 0))
+                    ozon_rows.append((offer, listed, "ТВЕРЬ_РФЦ", free - first, 0))
             expected["ozon"][item["sku"]] = status.value
 
         # --- Wildberries (barcode as a number, vendor code with spaces) ---

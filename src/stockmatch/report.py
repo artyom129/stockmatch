@@ -27,8 +27,12 @@ class ChannelSummary:
     counts: dict[Status, int] = field(default_factory=dict)
     units_short: Decimal = ZERO
     units_over: Decimal = ZERO
+    units_missing: Decimal = ZERO
     amount_short: Decimal = ZERO
     amount_over: Decimal = ZERO
+    # Rows that 1C has but the channel file does not list at all. Kept apart from
+    # shortages: an uncounted shelf is not the same news as a counted gap.
+    amount_missing: Decimal = ZERO
     missing_cost: int = 0
 
     @property
@@ -37,7 +41,7 @@ class ChannelSummary:
 
     @property
     def net_amount(self) -> Decimal:
-        return self.amount_over - self.amount_short
+        return self.amount_over - self.amount_short - self.amount_missing
 
 
 def summarize(result: Result) -> list[ChannelSummary]:
@@ -51,16 +55,18 @@ def summarize(result: Result) -> list[ChannelSummary]:
         if line.status not in DIFF_STATUSES:
             continue
         diff = line.diff
-        if diff < 0:
+        amount = line.amount
+        if amount is None:
+            summary.missing_cost += 1
+        if line.status is Status.MISSING_IN_CHANNEL:
+            summary.units_missing += -diff
+            summary.amount_missing += -(amount or ZERO)
+        elif diff < 0:
             summary.units_short += -diff
+            summary.amount_short += -(amount or ZERO)
         else:
             summary.units_over += diff
-        if line.amount is None:
-            summary.missing_cost += 1
-        elif line.amount < 0:
-            summary.amount_short += -line.amount
-        else:
-            summary.amount_over += line.amount
+            summary.amount_over += amount or ZERO
     order = [Source.COUNT, Source.OZON, Source.WB]
     return [summaries[s] for s in order if s in summaries]
 
@@ -125,9 +131,11 @@ def _sheet(workbook: Workbook, title: str, headers: list[str], rows: list[list],
     return sheet
 
 
-def write_excel(result: Result, path: Path | str) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+def write_excel(result: Result, path):
+    """Write the workbook to a path (returned) or to a binary file object."""
+    if not hasattr(path, "write"):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
     workbook = Workbook()
     summary_sheet = workbook.active
     summary_sheet.title = "Summary"
@@ -135,8 +143,8 @@ def write_excel(result: Result, path: Path | str) -> Path:
     summary_sheet["A1"].font = Font(size=14, bold=True)
     summary_sheet.append([])
     headers = ["Channel", "1C warehouses", "Rows read", "Checked", *[s.label for s in Status],
-               "Units short", "Units over", "Shortage amount", "Surplus amount", "Net amount",
-               "Lines without cost"]
+               "Units short", "Units over", "Units missing", "Shortage amount", "Surplus amount",
+               "Missing amount", "Net amount", "Lines without cost"]
     summary_sheet.append(headers)
     for cell in summary_sheet[3]:
         cell.font = Font(bold=True, color="FFFFFF")
@@ -145,8 +153,8 @@ def write_excel(result: Result, path: Path | str) -> Path:
         summary_sheet.append([
             item.channel.label, ", ".join(item.warehouses), item.rows, item.checked,
             *[item.counts[s] for s in Status], _num(item.units_short), _num(item.units_over),
-            _num(item.amount_short), _num(item.amount_over), _num(item.net_amount),
-            item.missing_cost])
+            _num(item.units_missing), _num(item.amount_short), _num(item.amount_over),
+            _num(item.amount_missing), _num(item.net_amount), item.missing_cost])
     if result.warnings:
         summary_sheet.append([])
         summary_sheet.append(["Warnings"])
@@ -185,7 +193,9 @@ def to_json(result: Result) -> dict:
                 "channel": s.channel.value, "warehouses": s.warehouses, "rows": s.rows,
                 "counts": {status.value: n for status, n in s.counts.items()},
                 "units_short": str(s.units_short), "units_over": str(s.units_over),
+                "units_missing": str(s.units_missing),
                 "amount_short": str(s.amount_short), "amount_over": str(s.amount_over),
+                "amount_missing": str(s.amount_missing),
                 "net_amount": str(s.net_amount), "lines_without_cost": s.missing_cost,
             }
             for s in summarize(result)
@@ -193,7 +203,8 @@ def to_json(result: Result) -> dict:
         "warnings": result.warnings,
         "lines": [
             {
-                "channel": ln.channel.value, "status": ln.status.value, "sku": ln.sku,
+                "channel": ln.channel.value, "status": ln.status.value,
+                "product_key": ln.product_key, "sku": ln.sku,
                 "barcode": ln.barcode, "name": ln.name, "onec_warehouse": ln.onec_warehouse,
                 "onec_qty": str(ln.onec_qty), "channel_qty": str(ln.channel_qty),
                 "diff": str(ln.diff), "cost": None if ln.cost is None else str(ln.cost),

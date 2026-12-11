@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Review · run #{{ run.id }} · stockmatch{% endblock %}
+{% block content %}
+<div class="review">
+  <header class="run-head enter">
+    <div>
+      <a class="back" href="/runs/{{ run.id }}">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>Run #{{ run.id }}
+      </a>
+      <h1>Matched by name only</h1>
+      <p class="lede">These channel rows have an article and barcode that 1C does not know, but the name is close to a 1C product. A confirmed match is remembered and used in every later run. A rejected one is never suggested again.</p>
+    </div>
+  </header>
+
+  {% if items %}
+  <ol class="pairs enter">
+    {% for ln in items %}
+    <li class="pair">
+      <div class="pair-side">
+        <span class="pair-label">{{ channel_label[ln.channel] }} file</span>
+        <span class="pair-name">{{ ln.channel_name }}</span>
+        <span class="mono muted">{{ ln.channel_sku }} · line {{ ln.source_lines|join(', ') }}</span>
+        <span class="pair-qty mono">{{ ln.channel_qty|qty }} pcs</span>
+      </div>
+      <div class="pair-link" aria-label="name similarity">
+        <span class="mono">{{ '%.2f'|format(ln.score) }}</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+      </div>
+      <div class="pair-side pair-onec">
+        <span class="pair-label">1C product</span>
+        <span class="pair-name">{{ ln.name }}</span>
+        <span class="mono muted">{{ ln.sku }}{% if ln.barcode %} · {{ ln.barcode }}{% endif %}</span>
+        <span class="pair-qty mono">{{ ln.onec_qty|qty }} pcs in {{ ln.onec_warehouse }}</span>
+        {% if ln.barcode %}{{ ean13_svg(ln.barcode, 32) }}{% endif %}
+      </div>
+      <form class="pair-actions" method="post" action="/runs/{{ run.id }}/review">
+        <input type="hidden" name="channel" value="{{ ln.channel }}">
+        <input type="hidden" name="channel_sku" value="{{ ln.channel_sku }}">
+        <input type="hidden" name="product_key" value="{{ ln.product_key }}">
+        <button class="btn btn-primary btn-sm" name="decision" value="accept">Same product</button>
+        <button class="btn btn-quiet btn-sm" name="decision" value="reject">Different product</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty panel">Every row in this run is matched by article or barcode. Nothing to confirm.</p>
+  {% endif %}
+</div>
+{% endblock %}

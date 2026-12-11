@@ -11,8 +11,8 @@ from pathlib import Path
 
 from . import __version__, run_files
 from .models import Result, Source, Status
-from .normalize import barcode_key, sku_key
-from .reconcile import Options
+from .normalize import sku_key
+from .reconcile import Options, external_key
 from .report import (
     DIFF_STATUSES,
     summarize,
@@ -44,9 +44,7 @@ def load_aliases(path: Path) -> dict[tuple[str, str], str]:
         source = row[0].strip().lower()
         if source not in {s.value for s in Source if s is not Source.ONEC}:
             raise InputError(f"{path.name}, line {number}: unknown source '{row[0]}'")
-        ext = row[1].strip()
-        key = barcode_key(ext) if ext.isdigit() and len(ext) >= 8 else sku_key(ext)
-        aliases[(source, key)] = sku_key(row[2])
+        aliases[(source, external_key(row[1]))] = sku_key(row[2])
     return aliases
 
 
@@ -81,7 +79,8 @@ def _money(value: Decimal) -> str:
 def print_summary(result: Result, elapsed: float, out=None) -> None:
     out = out or sys.stdout
     head = f"{'channel':<16}{'checked':>8}{'match':>8}{'short':>8}{'over':>8}" \
-           f"{'missing':>9}{'not 1C':>8}{'review':>8}{'shortage ₽':>16}{'surplus ₽':>15}"
+           f"{'missing':>9}{'not 1C':>8}{'review':>8}{'shortage ₽':>16}{'surplus ₽':>15}" \
+           f"{'missing ₽':>15}"
     print(head, file=out)
     print("-" * len(head), file=out)
     for item in summarize(result):
@@ -89,7 +88,8 @@ def print_summary(result: Result, elapsed: float, out=None) -> None:
         print(f"{item.channel.label:<16}{item.checked:>8}{c[Status.MATCH]:>8}"
               f"{c[Status.SHORTAGE]:>8}{c[Status.SURPLUS]:>8}{c[Status.MISSING_IN_CHANNEL]:>9}"
               f"{c[Status.NOT_IN_ONEC]:>8}{c[Status.REVIEW]:>8}"
-              f"{_money(item.amount_short):>16}{_money(item.amount_over):>15}", file=out)
+              f"{_money(item.amount_short):>16}{_money(item.amount_over):>15}"
+              f"{_money(item.amount_missing):>15}", file=out)
     for source, warehouses in result.warehouse_map.items():
         print(f"{source.label} compared with 1C warehouse: {', '.join(warehouses)}", file=out)
     for warning in result.warnings:

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}stockmatch{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="stockmatch home">
+      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="2" height="14"/><rect x="6" y="3" width="1" height="14"/><rect x="9" y="3" width="3" height="14" class="mark-accent"/><rect x="14" y="3" width="1" height="14"/><rect x="16" y="3" width="2" height="14"/></svg>
+      <span>stockmatch</span>
+    </a>
+    <nav class="topnav">
+      <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Runs</a>
+    </nav>
+    <span class="topmeta mono">v{{ version }}</span>
+  </header>
+  <main class="page">{% block content %}{% endblock %}</main>
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</body>
+</html>
