@@ -6,7 +6,7 @@
 It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,18 @@ It matches every product across the 1C report, the marketplace exports and a she
 ## What's new
 
 <details open>
+<summary><b>v1.2</b>: hands-off sync, trends, Telegram, Docker</summary>
+
+- `stockmatch sync`: one command pulls 1C (OData), Ozon (Seller API) and Wildberries (statistics API), reconciles and writes the report. For a nightly job
+- Summary to Telegram after each sync: differences per channel and the largest shortages
+- The panel shows losses per run and the products that come up short again and again, with a dot per run
+- Pairs confirmed in the review queue apply to the nightly sync too
+- `docker compose up` with Caddy: automatic HTTPS, read-only container, non-root user. CI builds and starts the image
+- `fetch-ozon` and `fetch-wb` on their own; keys only from the environment, the config file refuses secrets
+
+</details>
+
+<details>
 <summary><b>v1.1.2</b>: fixes from the Cloudflare security-audit skill</summary>
 
 - A 5 KB .xlsx that claims a sheet of A1:XFD1048576 kept the server busy for about a minute and took gigabytes of memory. Now it is refused in 0.1 s
@@ -194,6 +206,30 @@ stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
 
 The password never goes on the command line or into the URL, plain http needs an explicit flag, and redirects are not followed, so the password cannot leak to another host.
 
+## Hands-off: sync, Telegram, Docker
+
+Put the settings into a file (no secrets in it, stockmatch refuses one that has them) and the keys into environment variables:
+
+```bash
+export STOCKMATCH_1C_PASSWORD=... STOCKMATCH_OZON_API_KEY=... STOCKMATCH_WB_TOKEN=... STOCKMATCH_TELEGRAM_TOKEN=...
+stockmatch sync --config stockmatch.toml      # example: examples/stockmatch.toml
+```
+
+```text
+1C: 1486 rows
+Ozon: 988 rows
+Wildberries: 1115 rows
+report in reports/2026-12-12_0300 (4.2 s)
+saved to the panel as run #14
+summary sent to Telegram
+```
+
+Run it every night with cron (`0 3 * * * cd /srv/stock && stockmatch sync`) or the Windows Task Scheduler. Each run lands in the panel, so the trends fill up on their own.
+
+To host the panel: `cp deploy/.env.example deploy/.env`, fill in the domain and the password hash, then `docker compose -f deploy/compose.yaml up -d`. Caddy gets a Let's Encrypt certificate, and the panel container runs read-only, without capabilities, as an unprivileged user.
+
+The Ozon, Wildberries and Telegram clients follow the public API documentation and are tested against local fakes of those APIs, not yet with live seller accounts.
+
 ## Security
 
 The panel holds stock and cost prices, so it is locked down even on `127.0.0.1`: optional password login with lockout, CSRF tokens and an Origin check on every form, a Host allow-list against DNS rebinding, a strict CSP, upload checks against zip bombs, XML entities and formula injection. [SECURITY.md](SECURITY.md) lists every measure and how to report a problem.
@@ -206,7 +242,7 @@ The panel holds stock and cost prices, so it is locked down even on `127.0.0.1`:
     <td><img src="docs/screenshots/review.webp" alt="Name-only matches waiting for a person, with the 1C barcode drawn from its code"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/home.webp" alt="New run: four file slots and recent runs"></td>
+    <td><img src="docs/screenshots/trends.webp" alt="Losses per run and the products that come up short again and again"></td>
     <td align="center"><img src="docs/screenshots/mobile.webp" alt="The run page on a phone" width="220"></td>
   </tr>
 </table>
@@ -227,7 +263,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-192 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
+211 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData, Ozon, Wildberries and Telegram clients against local fakes, `sync` end to end, the trends, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
 
 ## Project structure
 
@@ -240,7 +276,11 @@ src/stockmatch/
 ├── report.py        summary, Excel, CSV, JSON, 1C correction
 ├── demo.py          demo files with a known answer
 ├── onec_odata.py    stock from 1C through OData
-├── cli.py           run, demo, serve, fetch-1c, hash-password
+├── marketplaces.py  stock from the Ozon and Wildberries APIs
+├── sync.py          stockmatch sync: fetch, reconcile, save, notify
+├── notify.py        run summary and Telegram
+├── transport.py     HTTPS client: no redirects, size cap, no keys in errors
+├── cli.py           run, demo, serve, sync, fetch-1c, fetch-ozon, fetch-wb, hash-password
 └── web/             FastAPI panel, security layer, SQLite store, SVG strip and EAN-13
 onec/                1C export processor code and instructions
 examples/            small sample files, aliases, expected answer

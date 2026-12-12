@@ -35,7 +35,7 @@ from .security import (
     verify_password,
 )
 from .store import Store, clean_filename
-from .visuals import ean13_svg, strip_svg
+from .visuals import ean13_svg, strip_svg, trend_svg
 
 HERE = Path(__file__).parent
 mimetypes.add_type("font/woff2", ".woff2")
@@ -139,8 +139,11 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
             short = sum(Decimal(s["amount_short"]) for s in summary)
             runs.append({**run, "problems": problems, "short": short,
                          "channels": [s["channel"] for s in summary]})
+        trend, recurring = _history(store.list_runs(TREND_RUNS))
         return render(request, "home.html", status_code, runs=runs, error=error,
-                      form=form or {}, decisions=store.counts())
+                      form=form or {}, decisions=store.counts(),
+                      trend_svg=trend_svg(trend) if len(trend) > 1 else "",
+                      trend=trend, recurring=recurring)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -245,8 +248,10 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
 
     @app.post("/demo", dependencies=CSRF)
     def demo_run():
+        # Each press is the next "week" of the same shop, so a few presses fill the trends.
+        week = store.count_runs()
         folder = store.data_dir / "demo"
-        paths = generate(folder, seed=7, size=1500)
+        paths = generate(folder, seed=7, size=1500, week=week)
         uploads = {
             Source.ONEC: ("1c_stock.xlsx", paths["onec"].read_bytes()),
             Source.OZON: ("ozon_fbo_stock.csv", paths["ozon"].read_bytes()),
@@ -400,6 +405,37 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         return {"status": "ok"}
 
     return app
+
+
+TREND_RUNS = 20
+RECURRING_RUNS = 10
+
+
+def _history(runs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Losses per run (oldest first) and products that came up short again and again."""
+    runs = sorted(runs, key=lambda r: r["id"])
+    trend = [{"id": r["id"],
+              "short": sum(Decimal(s["amount_short"]) for s in r["result"]["summary"]),
+              "missing": sum(Decimal(s["amount_missing"]) for s in r["result"]["summary"])}
+             for r in runs]
+    recent = runs[-RECURRING_RUNS:]
+    seen: dict[tuple[str, str], dict] = {}
+    for position, run in enumerate(recent):
+        for ln in run["result"]["lines"]:
+            if not ln["product_key"]:
+                continue
+            key = (ln["channel"], ln["product_key"])
+            item = seen.setdefault(key, {
+                "channel": ln["channel"], "name": ln["name"], "sku": ln["sku"] or ln["barcode"],
+                "marks": [None] * len(recent), "count": 0, "amount": Decimal(0)})
+            short = ln["status"] == "shortage"
+            item["marks"][position] = "short" if short else "ok"
+            if short:
+                item["count"] += 1
+                item["amount"] += abs(Decimal(ln["amount"] or 0))
+    recurring = sorted((i for i in seen.values() if i["count"] >= 2),
+                       key=lambda i: (-i["count"], -i["amount"], i["sku"]))[:10]
+    return trend, recurring
 
 
 def _non_negative(value: str, label: str) -> Decimal:

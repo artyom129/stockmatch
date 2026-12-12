@@ -6,7 +6,7 @@
 Сопоставляет каждый товар в отчёте 1С, выгрузках маркетплейсов и пересчёте полки и показывает в рублях, где недостача, где излишек и какого товара 1С вообще не знает.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,18 @@
 ## Что нового
 
 <details open>
+<summary><b>v1.2</b>: сверка без рук, тренды, Telegram, Docker</summary>
+
+- `stockmatch sync`: одна команда забирает 1С (OData), Ozon (Seller API) и Wildberries (API статистики), сверяет и пишет отчёт. Для ночного запуска
+- Итог в Telegram после каждой сверки: расхождения по каналам и самые крупные недостачи
+- В панели видны потери по прогонам и товары, которых не хватает раз за разом, с точкой на каждый прогон
+- Пары, подтверждённые в очереди проверки, работают и в ночной сверке
+- `docker compose up` с Caddy: автоматический HTTPS, контейнер только для чтения, непривилегированный пользователь. CI собирает и запускает образ
+- `fetch-ozon` и `fetch-wb` по отдельности; ключи только из переменных окружения, конфиг с секретами не принимается
+
+</details>
+
+<details>
 <summary><b>v1.1.2</b>: исправления по аудиту скиллом security-audit от Cloudflare</summary>
 
 - Файл .xlsx на 5 КБ, который объявляет лист A1:XFD1048576, держал сервер около минуты и съедал гигабайты памяти. Теперь он отклоняется за 0,1 с
@@ -194,6 +206,30 @@ stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
 
 Пароль не принимается ни в командной строке, ни в URL, для обычного http нужен явный флаг, а редиректы не выполняются, чтобы пароль не ушёл на чужой адрес.
 
+## Без рук: sync, Telegram, Docker
+
+Настройки кладутся в файл (без секретов: файл с ними stockmatch не примет), ключи в переменные окружения:
+
+```bash
+export STOCKMATCH_1C_PASSWORD=... STOCKMATCH_OZON_API_KEY=... STOCKMATCH_WB_TOKEN=... STOCKMATCH_TELEGRAM_TOKEN=...
+stockmatch sync --config stockmatch.toml      # пример: examples/stockmatch.toml
+```
+
+```text
+1C: 1486 rows
+Ozon: 988 rows
+Wildberries: 1115 rows
+report in reports/2026-12-12_0300 (4.2 s)
+saved to the panel as run #14
+summary sent to Telegram
+```
+
+Запускайте каждую ночь через cron (`0 3 * * * cd /srv/stock && stockmatch sync`) или Планировщик заданий Windows. Каждый прогон попадает в панель, и тренды заполняются сами.
+
+Чтобы поднять панель на сервере: `cp deploy/.env.example deploy/.env`, впишите домен и хеш пароля, затем `docker compose -f deploy/compose.yaml up -d`. Caddy получит сертификат Let's Encrypt, а контейнер панели работает только на чтение, без capabilities и от непривилегированного пользователя.
+
+Клиенты Ozon, Wildberries и Telegram написаны по публичной документации API и проверены на локальных имитациях этих API, с живыми кабинетами продавца пока не запускались.
+
 ## Безопасность
 
 В панели лежат остатки и себестоимость, поэтому она закрыта даже на `127.0.0.1`: вход по паролю с блокировкой, CSRF-токены и проверка Origin в каждой форме, список разрешённых Host против DNS rebinding, строгая CSP, проверка загрузок от zip-бомб, XML-сущностей и подстановки формул. Все меры и как сообщить о проблеме: [SECURITY.md](SECURITY.md).
@@ -206,7 +242,7 @@ stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
     <td><img src="docs/screenshots/review.webp" alt="Совпадения только по названию ждут решения, штрихкод 1С нарисован по коду товара"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/home.webp" alt="Новый прогон: четыре файла и последние прогоны"></td>
+    <td><img src="docs/screenshots/trends.webp" alt="Потери по прогонам и товары, которых не хватает раз за разом"></td>
     <td align="center"><img src="docs/screenshots/mobile.webp" alt="Страница прогона на телефоне" width="220"></td>
   </tr>
 </table>
@@ -227,7 +263,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-192 теста: разбор чисел и штрихкодов, каждый формат файлов, выбор складов, каждое правило сопоставления, совпадения по названию один к одному, допуски, отчёты и файл корректировки 1С, CLI с кодами выхода, все страницы и действия панели, демо с известным ответом, клиент OData на имитации 1С и тест-атака на каждую меру защиты (поддельные формы, чужие Origin и Host, zip-бомба, billion laughs, XXE, подстановка формул, блокировка входа). GitHub Actions гоняет их на Linux и Windows с Python 3.11, 3.12 и 3.13, плюс `pip-audit`.
+211 тестов: разбор чисел и штрихкодов, каждый формат файлов, выбор складов, каждое правило сопоставления, совпадения по названию один к одному, допуски, отчёты и файл корректировки 1С, CLI с кодами выхода, все страницы и действия панели, демо с известным ответом, клиенты OData, Ozon, Wildberries и Telegram на локальных имитациях, `sync` целиком, тренды и тест-атака на каждую меру защиты (поддельные формы, чужие Origin и Host, zip-бомба, billion laughs, XXE, подстановка формул, блокировка входа). GitHub Actions гоняет их на Linux и Windows с Python 3.11, 3.12 и 3.13, плюс `pip-audit`.
 
 ## Структура
 
@@ -240,7 +276,11 @@ src/stockmatch/
 ├── report.py        итоги, Excel, CSV, JSON, корректировка 1С
 ├── demo.py          демо-файлы с известным ответом
 ├── onec_odata.py    остатки из 1С через OData
-├── cli.py           run, demo, serve, fetch-1c, hash-password
+├── marketplaces.py  остатки из API Ozon и Wildberries
+├── sync.py          stockmatch sync: забрать, сверить, сохранить, сообщить
+├── notify.py        итог прогона и Telegram
+├── transport.py     HTTPS-клиент: без редиректов, лимит размера, без ключей в ошибках
+├── cli.py           run, demo, serve, sync, fetch-1c, fetch-ozon, fetch-wb, hash-password
 └── web/             панель FastAPI, слой безопасности, SQLite, SVG-полоса и EAN-13
 onec/                код обработки выгрузки и инструкция для 1С
 examples/            небольшие примеры файлов, пары, ожидаемый ответ

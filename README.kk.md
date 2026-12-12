@@ -6,7 +6,7 @@
 1С есебіндегі, маркетплейс жүктемелеріндегі және сөрені қайта санаудағы әр тауарды бір-біріне сәйкестендіреді де, қай жерде жетіспеушілік, қай жерде артық екенін және 1С мүлде білмейтін тауарларды рубльмен көрсетеді.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,18 @@
 ## Не жаңа
 
 <details open>
+<summary><b>v1.2</b>: қолсыз салыстыру, трендтер, Telegram, Docker</summary>
+
+- `stockmatch sync`: бір команда 1С (OData), Ozon (Seller API) және Wildberries (статистика API) деректерін алып, салыстырып, есеп жазады. Түнгі іске қосуға арналған
+- Әр салыстырудан кейін Telegram-ға қорытынды: арналар бойынша айырмалар және ең үлкен жетіспеушіліктер
+- Панельде салыстырулар бойынша шығындар және қайта-қайта жетіспейтін тауарлар көрінеді, әр салыстыруға бір нүкте
+- Тексеру кезегінде расталған жұптар түнгі салыстыруда да қолданылады
+- Caddy-мен `docker compose up`: автоматты HTTPS, тек оқуға арналған контейнер, артықшылығы жоқ пайдаланушы. CI бейнені жинап, іске қосады
+- `fetch-ozon` және `fetch-wb` бөлек; кілттер тек орта айнымалыларынан, құпиясы бар конфиг қабылданбайды
+
+</details>
+
+<details>
 <summary><b>v1.1.2</b>: Cloudflare security-audit скилімен жүргізілген аудит бойынша түзетулер</summary>
 
 - A1:XFD1048576 парағын жариялайтын 5 КБ .xlsx файлы серверді шамамен бір минут ұстап, гигабайттаған жадты алатын. Енді ол 0,1 секундта қабылданбайды
@@ -194,6 +206,30 @@ stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
 
 Құпиясөз командалық жолда да, URL-да да қабылданбайды, қарапайым http үшін арнайы жалауша керек, ал қайта бағыттауларға өтпейді, сондықтан құпиясөз бөгде мекенжайға кетпейді.
 
+## Қолсыз: sync, Telegram, Docker
+
+Баптаулар файлға жазылады (құпиясыз: құпиясы бар файлды stockmatch қабылдамайды), кілттер орта айнымалыларына:
+
+```bash
+export STOCKMATCH_1C_PASSWORD=... STOCKMATCH_OZON_API_KEY=... STOCKMATCH_WB_TOKEN=... STOCKMATCH_TELEGRAM_TOKEN=...
+stockmatch sync --config stockmatch.toml      # мысал: examples/stockmatch.toml
+```
+
+```text
+1C: 1486 rows
+Ozon: 988 rows
+Wildberries: 1115 rows
+report in reports/2026-12-12_0300 (4.2 s)
+saved to the panel as run #14
+summary sent to Telegram
+```
+
+Оны әр түні cron (`0 3 * * * cd /srv/stock && stockmatch sync`) немесе Windows Тапсырмалар жоспарлаушысы арқылы іске қосыңыз. Әр салыстыру панельге түседі, трендтер өздігінен толады.
+
+Панельді серверде көтеру үшін: `cp deploy/.env.example deploy/.env`, доменді және құпиясөз хешін жазыңыз, содан кейін `docker compose -f deploy/compose.yaml up -d`. Caddy Let's Encrypt сертификатын алады, ал панель контейнері тек оқу режимінде, capabilities-сіз және артықшылығы жоқ пайдаланушымен жұмыс істейді.
+
+Ozon, Wildberries және Telegram клиенттері ашық API құжаттамасы бойынша жазылған және сол API-лердің жергілікті имитацияларында тексерілген, нақты сатушы кабинеттерімен әлі іске қосылмаған.
+
 ## Қауіпсіздік
 
 Панельде қалдықтар мен өзіндік құн сақталады, сондықтан ол `127.0.0.1`-де де жабық: бұғаттауы бар құпиясөзбен кіру, әр формада CSRF-токендер мен Origin тексерісі, DNS rebinding-ке қарсы рұқсат етілген Host тізімі, қатаң CSP, жүктелген файлдарды zip-бомбадан, XML-нысандардан және формула енгізуден тексеру. Барлық шаралар және мәселе туралы қалай хабарлау керегі: [SECURITY.md](SECURITY.md).
@@ -206,7 +242,7 @@ stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
     <td><img src="docs/screenshots/review.webp" alt="Тек атауы бойынша сәйкестіктер шешімді күтіп тұр, 1С штрихкоды тауар коды бойынша салынған"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/home.webp" alt="Жаңа салыстыру: төрт файл және соңғы салыстырулар"></td>
+    <td><img src="docs/screenshots/trends.webp" alt="Салыстырулар бойынша шығындар және қайта-қайта жетіспейтін тауарлар"></td>
     <td align="center"><img src="docs/screenshots/mobile.webp" alt="Телефондағы салыстыру беті" width="220"></td>
   </tr>
 </table>
@@ -227,7 +263,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-192 тест: сандар мен штрихкодтарды талдау, әр файл форматы, қойма таңдау, әр сәйкестендіру ережесі, атау бойынша бірге бір сәйкестік, рұқсат етілген ауытқулар, есептер және 1С түзету файлы, шығу кодтары бар CLI, панельдің барлық беттері мен әрекеттері, жауабы белгілі демо, 1С имитациясындағы OData клиенті және әр қорғаныс шарасына шабуыл-тест (жалған формалар, бөгде Origin мен Host, zip-бомба, billion laughs, XXE, формула енгізу, кіруді бұғаттау). GitHub Actions оларды Linux пен Windows-те Python 3.11, 3.12 және 3.13 нұсқаларымен іске қосады, қосымша `pip-audit`.
+211 тест: сандар мен штрихкодтарды талдау, әр файл форматы, қойма таңдау, әр сәйкестендіру ережесі, атау бойынша бірге бір сәйкестік, рұқсат етілген ауытқулар, есептер және 1С түзету файлы, шығу кодтары бар CLI, панельдің барлық беттері мен әрекеттері, жауабы белгілі демо, жергілікті имитациялардағы OData, Ozon, Wildberries және Telegram клиенттері, толық `sync`, трендтер және әр қорғаныс шарасына шабуыл-тест (жалған формалар, бөгде Origin мен Host, zip-бомба, billion laughs, XXE, формула енгізу, кіруді бұғаттау). GitHub Actions оларды Linux пен Windows-те Python 3.11, 3.12 және 3.13 нұсқаларымен іске қосады, қосымша `pip-audit`.
 
 ## Құрылымы
 
@@ -240,7 +276,11 @@ src/stockmatch/
 ├── report.py        жиынтық, Excel, CSV, JSON, 1С түзетуі
 ├── demo.py          жауабы белгілі демо-файлдар
 ├── onec_odata.py    1С-тан OData арқылы қалдықтар
-├── cli.py           run, demo, serve, fetch-1c, hash-password
+├── marketplaces.py  Ozon және Wildberries API-дан қалдықтар
+├── sync.py          stockmatch sync: алу, салыстыру, сақтау, хабарлау
+├── notify.py        салыстыру қорытындысы және Telegram
+├── transport.py     HTTPS-клиент: қайта бағыттаусыз, көлем шегі, қателерде кілт жоқ
+├── cli.py           run, demo, serve, sync, fetch-1c, fetch-ozon, fetch-wb, hash-password
 └── web/             FastAPI панелі, қауіпсіздік қабаты, SQLite, SVG жолағы және EAN-13
 onec/                1С жүктеу өңдеуінің коды және нұсқаулық
 examples/            шағын файл мысалдары, жұптар, күтілетін жауап

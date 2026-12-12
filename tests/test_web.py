@@ -185,3 +185,30 @@ def test_strip_buckets_take_the_worst_status():
     assert buckets[2]["problems"] == 1
     assert strip_buckets([]) == [] and strip_svg([]) == ""
     assert strip_svg(["review"]).count("<rect") == 1
+
+
+def test_trends_appear_after_two_runs_and_name_repeat_shortages(tmp_path):
+    from stockmatch.web.app import _history
+
+    app = make_app(tmp_path)
+    with Client(app) as c:
+        c.post("/demo")
+        assert "Losses per run" not in c.get("/").text
+        c.post("/demo")
+        c.post("/demo")
+        page = c.get("/").text
+    assert "Losses per run" in page and "Short again and again" in page
+    assert 'class="trend"' in page and "mark-dot short" in page
+    runs = app.state.store.list_runs(10)
+    trend, recurring = _history(runs)
+    assert [p["id"] for p in trend] == sorted(p["id"] for p in trend)
+    assert recurring and all(item["count"] >= 2 for item in recurring)
+
+
+def test_demo_week_zero_is_unchanged_and_later_weeks_differ(tmp_path):
+    from stockmatch.demo import generate
+
+    a = generate(tmp_path / "a", week=0)["count"].read_bytes()
+    b = generate(tmp_path / "b")["count"].read_bytes()
+    c = generate(tmp_path / "c", week=3)["count"].read_bytes()
+    assert a == b and a != c

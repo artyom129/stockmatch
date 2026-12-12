@@ -1,0 +1,15 @@
+.git
+.github
+.venv
+**/__pycache__
+*.db
+stockmatch_data
+demo*
+docs
+tests
+examples
+deploy
+reports
+*.xlsx
+*.csv
+.env

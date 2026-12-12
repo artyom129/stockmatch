@@ -91,4 +91,40 @@
     {% endif %}
   </aside>
 </div>
+
+{% if trend_svg %}
+<section class="trends enter" aria-labelledby="trends-title">
+  <div class="panel trend-panel">
+    <div class="section-head">
+      <h2 id="trends-title">Losses per run</h2>
+      <span class="legend mono"><span class="key t-short"></span>counted shortage<span class="key t-miss"></span>not listed by the channel</span>
+    </div>
+    {{ trend_svg }}
+    <p class="field-note">Last {{ trend|length }} runs, oldest on the left. Hover a bar for the sums.</p>
+  </div>
+  <div class="panel recurring">
+    <div class="section-head">
+      <h2>Short again and again</h2>
+      <span class="mono muted">last runs, newest right</span>
+    </div>
+    {% if recurring %}
+    <ol class="recurring-list">
+      {% for item in recurring %}
+      <li>
+        <span class="rec-text">
+          <span class="rec-name">{{ item.name }}</span>
+          <span class="mono muted">{{ item.sku }} · {{ channel_label[item.channel] }} · {{ item.count }} times · {{ (-item.amount)|money }}</span>
+        </span>
+        <span class="marks" aria-label="{{ item.count }} shortages in the last runs">
+          {% for mark in item.marks %}<span class="mark-dot {{ mark or 'none' }}"></span>{% endfor %}
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="empty">No product came up short in two or more of the last runs.</p>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

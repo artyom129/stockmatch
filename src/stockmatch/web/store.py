@@ -182,6 +182,9 @@ class Store:
             "SELECT id FROM runs WHERE result IS NOT NULL ORDER BY id DESC LIMIT ?", (limit,))
         return [run for r in rows if (run := self.get_run(r["id"])) is not None]
 
+    def count_runs(self) -> int:
+        return self._query("SELECT COUNT(*) FROM runs WHERE result IS NOT NULL")[0][0]
+
     def purge(self, keep_days: int) -> int:
         """Delete runs and their files older than keep_days. Returns how many went."""
         cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")

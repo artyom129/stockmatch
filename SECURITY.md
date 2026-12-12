@@ -56,6 +56,19 @@ Please do not open a public issue for a vulnerability. Use GitHub's private repo
 - Use a separate 1C user with read-only rights to the published objects, not an administrator.
 - The external processor only reads, with the rights of the user who runs it, builds the file in memory (no files on the 1C server) and passes values to queries as parameters.
 
+## Marketplaces, Telegram and sync
+
+- Ozon, Wildberries and Telegram keys come only from `STOCKMATCH_OZON_API_KEY`, `STOCKMATCH_WB_TOKEN` and `STOCKMATCH_TELEGRAM_TOKEN`. `stockmatch.toml` is refused when any setting looks like a secret (`password`, `token`, `*_key`, ...), so the config can live in git.
+- One HTTPS client for all three: certificate checks, TLS 1.2+, no redirects, 60 s timeout, 200 MB cap, and error messages that never contain the key or the URL (the Telegram token sits in the path).
+- The Ozon Client-Id, the Telegram token and chat id are checked against their formats before use, so they cannot inject a path or a header.
+- Text from the APIs is formula-escaped in the CSV files, quantities must be finite numbers below 10¹², and the Telegram summary is plain text without markup.
+
+## Docker
+
+- Two stages, `python:3.12-slim`, no compilers in the final image, user 10001, a `HEALTHCHECK`.
+- `deploy/compose.yaml`: the panel has no published port, runs with `read_only`, a `tmpfs` for `/tmp`, `cap_drop: ALL` and `no-new-privileges`. Caddy terminates HTTPS with a Let's Encrypt certificate, sits at a fixed address of its own network, and the panel trusts `X-Forwarded-For` only from that address (`FORWARDED_ALLOW_IPS`; the image default is `127.0.0.1`), so publishing the panel port directly cannot be used to fake client addresses.
+- Secrets go into `deploy/.env`, which git ignores.
+
 ## Supply chain
 
 - Dependency lower bounds sit above releases with published advisories. `pip-audit` runs in CI and Dependabot watches pip and GitHub Actions.

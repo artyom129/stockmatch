@@ -1,0 +1,47 @@
+# docker compose -f deploy/compose.yaml up -d
+# Needs a DNS name pointing at this server (DOMAIN) and a password hash:
+#   docker run --rm -it ghcr.io/... stockmatch hash-password   (or locally: stockmatch hash-password)
+# Put DOMAIN and STOCKMATCH_PASSWORD_HASH into deploy/.env (never commit it).
+services:
+  panel:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DOMAIN: ${DOMAIN}
+      # Only Caddy's address may set X-Forwarded-For, so the login limit sees real clients.
+      FORWARDED_ALLOW_IPS: 172.31.250.2
+    networks: [edge]
+    volumes:
+      - stockmatch-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # No published port: only Caddy reaches the panel.
+    expose: ["8000"]
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      edge:
+        ipv4_address: 172.31.250.2
+    depends_on: [panel]
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+volumes:
+  stockmatch-data:
+  caddy-data:

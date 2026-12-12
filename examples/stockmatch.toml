@@ -1,0 +1,29 @@
+# stockmatch sync --config stockmatch.toml
+# Settings only. Secrets go into environment variables:
+#   STOCKMATCH_1C_PASSWORD, STOCKMATCH_OZON_API_KEY, STOCKMATCH_WB_TOKEN, STOCKMATCH_TELEGRAM_TOKEN
+
+[onec]
+url = "https://1c.example.ru/trade/odata/standard.odata"   # or: file = "ostatki.xlsx"
+user = "stockmatch"
+price_kind = "Закупочная"
+
+[ozon]
+client_id = "123456"
+
+[wb]
+enabled = true
+
+# [count]
+# file = "pereschet.csv"
+
+[options]
+tolerance = 0
+# map = { ozon = "Склад Ozon FBO", wb = "Склад Wildberries" }
+
+[output]
+dir = "reports"
+panel_data_dir = "stockmatch_data"
+
+[notify]
+telegram_chat = "-1001234567890"
+only_on_diff = true

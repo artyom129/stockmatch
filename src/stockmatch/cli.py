@@ -172,7 +172,11 @@ def security_from_args(args):
     if args.password_file:
         secret = _read_secret_file(args.password_file)
         config.password_hash = secret if secret.startswith("scrypt$") else hash_password(secret)
-    if args.ssl_certfile:
+    if args.ssl_certfile or args.ssl_keyfile:
+        for flag, path in (("--ssl-certfile", args.ssl_certfile),
+                           ("--ssl-keyfile", args.ssl_keyfile)):
+            if not path or not Path(path).is_file():
+                raise InputError(f"{flag}: file not found ({path or 'not given'})")
         config.secure_cookies = True
     if not is_loopback(args.host):
         if not (config.secure_cookies or args.insecure_http):
@@ -254,6 +258,31 @@ def cmd_fetch_1c(args) -> int:
     print(f"{len(rows)} stock rows on {at:%d.%m.%Y %H:%M} from 1C in "
           f"{time.perf_counter() - started:.1f} s")
     print(f"wrote {path}")
+    return EXIT_OK
+
+
+def cmd_sync(args) -> int:
+    from .sync import run_sync
+
+    result, _ = run_sync(Path(args.config))
+    if args.fail_on_diff and result.by_status(*DIFF_STATUSES, Status.NOT_IN_ONEC):
+        return EXIT_DIFF
+    return EXIT_OK
+
+
+def cmd_fetch_market(args) -> int:
+    import os
+
+    from .marketplaces import OZON_HEADERS, WB_HEADERS, fetch_ozon, fetch_wb, write_rows
+
+    if args.command == "fetch-ozon":
+        key = os.environ.get("STOCKMATCH_OZON_API_KEY", "")
+        rows = fetch_ozon(args.client_id, key)
+        path = write_rows(rows, OZON_HEADERS, args.output or "ozon_stock.csv")
+    else:
+        rows = fetch_wb(os.environ.get("STOCKMATCH_WB_TOKEN", ""))
+        path = write_rows(rows, WB_HEADERS, args.output or "wb_stock.csv")
+    print(f"{len(rows)} stock rows, wrote {path}")
     return EXIT_OK
 
 
@@ -353,6 +382,23 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--timeout", type=float, default=60, help="seconds per request")
     fetch.add_argument("-o", "--output", default="1c_stock.csv", help="CSV to write")
     fetch.set_defaults(func=cmd_fetch_1c)
+
+    sync = sub.add_parser("sync", help="fetch 1C, Ozon and Wildberries, reconcile, notify")
+    sync.add_argument("--config", default="stockmatch.toml", help="settings (no secrets)")
+    sync.add_argument("--fail-on-diff", action="store_true",
+                      help="exit with code 2 when differences are found")
+    sync.set_defaults(func=cmd_sync)
+
+    ozon = sub.add_parser("fetch-ozon", help="download FBO stock from the Ozon Seller API")
+    ozon.add_argument("--client-id", required=True, help="Client-Id; the key is read from "
+                                                         "STOCKMATCH_OZON_API_KEY")
+    ozon.add_argument("-o", "--output", help="CSV to write (default: ozon_stock.csv)")
+    ozon.set_defaults(func=cmd_fetch_market)
+
+    wb = sub.add_parser("fetch-wb", help="download stock from the Wildberries statistics API "
+                                         "(token in STOCKMATCH_WB_TOKEN)")
+    wb.add_argument("-o", "--output", help="CSV to write (default: wb_stock.csv)")
+    wb.set_defaults(func=cmd_fetch_market)
 
     hashpw = sub.add_parser("hash-password",
                             help="print a scrypt hash for STOCKMATCH_PASSWORD_HASH")

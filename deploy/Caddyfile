@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt) for {$DOMAIN}; plain http redirects to https.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 210MB
+	}
+	reverse_proxy panel:8000
+}

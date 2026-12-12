@@ -69,11 +69,20 @@ def _catalog(rng: random.Random, size: int) -> list[dict]:
     return products
 
 
-def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, Path]:
+def generate(out_dir: Path | str, seed: int = 7, size: int = 1500,
+             week: int = 0) -> dict[str, Path]:
+    """Demo files with a known answer.
+
+    ``week`` > 0 keeps the same catalog and draws new quantities, and a few
+    "leaky" products (every 47th) come up short on the shelf every week: a run
+    history for the panel's trend view. The known answer is checked for week 0.
+    """
     rng = random.Random(seed)  # noqa: S311 - demo data, seeded on purpose
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     catalog = _catalog(rng, size)
+    if week:
+        rng = random.Random(f"{seed}-week-{week}")  # noqa: S311
     expected: dict[str, dict[str, str]] = {s.value: {} for s in (Source.COUNT, Source.OZON,
                                                                    Source.WB)}
 
@@ -92,6 +101,8 @@ def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, 
             onec[MAIN].append((item, onec_sku, main_qty))
             roll = rng.random()
             counted = main_qty
+            if week and index % 47 == 5 and main_qty > 1:
+                roll = 0.0  # the same shelf leaks every week
             if roll < 0.05:
                 counted = main_qty - rng.randint(1, min(main_qty, 5))
                 expected["count"][item["sku"]] = Status.SHORTAGE.value

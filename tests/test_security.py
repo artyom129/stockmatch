@@ -554,3 +554,13 @@ def test_cross_site_download_is_refused_even_as_navigation(client):
     response = client.get(url + "/report.xlsx", headers={"sec-fetch-site": "cross-site",
                                                          "sec-fetch-mode": "navigate"})
     assert response.status_code == 403
+
+
+def test_missing_certificate_is_a_clear_error(tmp_path):
+    with pytest.raises(InputError, match="--ssl-certfile: file not found"):
+        security_from_args(serve_args(ssl_certfile=str(tmp_path / "no.pem"),
+                                      ssl_keyfile=str(tmp_path / "no.key")))
+    cert = tmp_path / "c.pem"
+    cert.write_text("x", encoding="utf-8")
+    with pytest.raises(InputError, match="--ssl-keyfile: file not found"):
+        security_from_args(serve_args(ssl_certfile=str(cert)))

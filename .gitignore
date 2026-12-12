@@ -11,3 +11,4 @@ stockmatch_data/
 stockmatch_report*
 *.db
 .env
+deploy/.env

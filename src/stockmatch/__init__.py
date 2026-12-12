@@ -5,7 +5,7 @@ from .readers import read_source
 from .reconcile import Options, reconcile
 from .tables import InputError
 
-__version__ = "1.1.2"
+__version__ = "1.2.0"
 
 __all__ = ["InputError", "Line", "Options", "Result", "Source", "Status", "StockRow",
            "read_source", "reconcile", "run_files", "__version__"]

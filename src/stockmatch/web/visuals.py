@@ -93,3 +93,48 @@ def ean13_svg(code: str, height: int = 44) -> Markup:
     return Markup(  # noqa: S704 - code is checked to be 13 ASCII digits
         f'<svg class="ean" viewBox="0 0 95 {height + 5}" role="img" '
         f'aria-label="EAN-13 {code}">' + "".join(bars) + "</svg>")
+
+
+def _short_rub(value: float) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f} M ₽".replace(".", ",")
+    if value >= 1_000:
+        return f"{value / 1_000:.0f} K ₽"
+    return f"{value:.0f} ₽"
+
+
+def trend_svg(points: list[dict], height: int = 180, width: int = 640) -> Markup:
+    """Bars per run, oldest left: counted shortage (red) under rows a channel did not list.
+
+    Built from numbers only; labels are run ids. A <title> per bar gives the exact sums.
+    """
+    if not points:
+        return Markup("")
+    top, bottom, left = 14, 18, 64
+    slot = (width - left) / len(points)
+    bar = min(slot * 0.62, 40)
+    peak = float(max((p["short"] + p["missing"] for p in points), default=0)) or 1.0
+    usable = height - top - bottom
+    base = height - bottom
+    parts = [f'<line class="t-grid" x1="{left}" x2="{width}" y1="{top}" y2="{top}"/>',
+             f'<text class="t-axis" x="{left - 6}" y="{top + 3}" text-anchor="end">'
+             f'{_short_rub(peak)}</text>',
+             f'<text class="t-axis" x="{left - 6}" y="{base + 3}" text-anchor="end">0</text>']
+    for index, point in enumerate(points):
+        x = left + index * slot + (slot - bar) / 2
+        short_h = usable * float(point["short"]) / peak
+        miss_h = usable * float(point["missing"]) / peak
+        title = (f"Run #{int(point['id'])}: shortage {float(point['short']):,.0f} ₽, "
+                 f"not listed {float(point['missing']):,.0f} ₽").replace(",", " ")
+        parts.append(f'<g><title>{title}</title>'
+                     f'<rect class="t-short" x="{x:.1f}" y="{base - short_h:.1f}" '
+                     f'width="{bar:.1f}" height="{short_h:.1f}"/>'
+                     f'<rect class="t-miss" x="{x:.1f}" y="{base - short_h - miss_h:.1f}" '
+                     f'width="{bar:.1f}" height="{miss_h:.1f}"/>'
+                     f'<text x="{left + index * slot + slot / 2:.1f}" y="{height - 4}" '
+                     f'text-anchor="middle">#{int(point["id"])}</text></g>')
+    return Markup(  # noqa: S704 - numbers and run ids only
+        f'<svg class="trend" viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="Shortage per run, oldest first">'
+        f'<line class="t-base" x1="{left}" x2="{width}" y1="{base}" y2="{base}"/>'
+        + "".join(parts) + "</svg>")
