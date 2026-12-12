@@ -119,7 +119,7 @@ class ODataClient:
             raise InputError(f"1C did not answer in {self.settings.timeout:.0f} s") from None
         try:
             data = json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise InputError(f"1C sent something that is not JSON for {resource}") from None
         value = data.get("value") if isinstance(data, dict) else None
         if not isinstance(value, list):
@@ -177,8 +177,8 @@ def _number(value) -> Decimal:
         number = Decimal(str(value))
     except ArithmeticError:
         raise InputError(f"1C sent a quantity that is not a number: {value!r}") from None
-    if not number.is_finite():
-        raise InputError(f"1C sent a quantity that is not a number: {value!r}")
+    if not number.is_finite() or abs(number) >= Decimal("1e12"):
+        raise InputError(f"1C sent a quantity that is not a usable number: {value!r}")
     return number
 
 

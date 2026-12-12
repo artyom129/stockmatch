@@ -120,7 +120,7 @@ class Store:
             self._db.commit()
         try:
             self.execute(run_id)
-        except InputError:
+        except BaseException:
             self.delete_run(run_id)
             raise
         return run_id
@@ -161,6 +161,8 @@ class Store:
         )
 
     def get_run(self, run_id: int) -> dict | None:
+        if not 0 < run_id < 2 ** 62:
+            return None
         rows = self._query("SELECT * FROM runs WHERE id = ?", (run_id,))
         if not rows:
             return None

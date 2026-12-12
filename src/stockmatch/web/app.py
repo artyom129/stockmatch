@@ -121,6 +121,8 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
     def load(run_id: int) -> dict:
+        if not 0 < run_id < 2 ** 62:
+            raise HTTPException(404, "Run not found")
         run = store.get_run(run_id)
         if run is None or run["result"] is None:
             raise HTTPException(404, "Run not found")
@@ -406,7 +408,9 @@ def _non_negative(value: str, label: str) -> Decimal:
         number = Decimal((value or "0").replace(",", ".").strip() or "0")
     except InvalidOperation:
         raise InputError(f"{label}: not a number") from None
-    if number < 0:
+    if not number.is_finite() or number < 0:
         raise InputError(f"{label}: must be zero or more")
+    if number > 1_000_000:
+        raise InputError(f"{label}: too large")
     return number
 

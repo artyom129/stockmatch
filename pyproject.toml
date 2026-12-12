@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "stockmatch"
-version = "1.1.0"
+version = "1.1.1"
 description = "Stock reconciliation between 1C, Ozon, Wildberries and physical counts: matching, shortages and surpluses with money impact, Excel report and a correction file for 1C"
 readme = "README.md"
 license = { text = "MIT" }

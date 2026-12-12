@@ -14,6 +14,9 @@ _LOOKALIKES = str.maketrans({
 _SKU_NOISE = re.compile(r"[\s\-_./\\]+")
 _NUMBER_NOISE = re.compile(r"[\s  ']")
 _TEXT_SPACES = re.compile(r"\s+")
+# Control characters plus zero-width and bidi overrides (they make "KR-1" look like "1-RK").
+_CONTROL = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def clean_text(value) -> str:
@@ -21,7 +24,7 @@ def clean_text(value) -> str:
         return ""
     if isinstance(value, float) and value.is_integer():
         value = int(value)
-    return _TEXT_SPACES.sub(" ", str(value)).strip()
+    return _TEXT_SPACES.sub(" ", _CONTROL.sub("", str(value))).strip()
 
 
 def sku_key(value) -> str:
@@ -77,6 +80,8 @@ def _bounded(number: Decimal, original) -> Decimal:
     """NaN, infinities and absurd exponents would poison every sum after them."""
     if not number.is_finite() or abs(number) >= MAX_ABS:
         raise ValueError(f"not a usable number: {original!r}")
+    if number.as_tuple().exponent < -6:
+        number = number.quantize(Decimal("0.000001"))
     return number
 
 
@@ -106,7 +111,12 @@ def barcode_key(value) -> str:
             return ""
         value = int(value)
     text = clean_text(value)
-    if re.fullmatch(r"\d+(\.\d+)?[eE]\+\d+", text):
+    # Excel's 4.60123456789E+11. A barcode has at most 14 digits, so a bigger
+    # exponent is junk, not a code ("1E+100000000" would build a huge integer).
+    match = re.fullmatch(r"\d+(\.\d+)?[eE]\+(\d+)", text)
+    if match:
+        if len(match.group(2)) > 2 or int(match.group(2)) > 20:
+            return ""
         text = str(int(Decimal(text)))
     digits = re.sub(r"\D", "", text)
     if not digits:

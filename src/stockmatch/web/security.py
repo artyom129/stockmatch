@@ -271,6 +271,10 @@ class GuardMiddleware:
                 await _plain(send, 413, "Request too large")
                 return
 
+        if method not in ("GET", "HEAD", "OPTIONS") and not _same_origin_scope(scope):
+            await _plain(send, 403, "Cross-site request refused")
+            return
+
         cookies = _cookies(scope)
         csrf = cookies.get(CSRF_COOKIE, "")
         new_csrf = None
@@ -340,23 +344,31 @@ async def _redirect(send, location: str, csrf: str | None, config: SecurityConfi
     await send({"type": "http.response.body", "body": b""})
 
 
-# --- CSRF dependency ---------------------------------------------------------
+# --- CSRF ----------------------------------------------------------------------
 
 
-def same_origin(request: Request) -> bool:
+def _origin_ok(fetch_site: str | None, origin: str | None, referer: str | None,
+               host: str) -> bool:
     """Browsers send Origin on every POST; it must name this very host."""
-    fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site and fetch_site not in ("same-origin", "none"):
         return False
-    origin = request.headers.get("origin")
     if origin is None or origin == "null":
         # Older browsers or privacy tools: fall back to the Referer, if any.
-        referer = request.headers.get("referer")
         if referer is None:
             return origin is None  # "null" origin (sandboxed iframe) is never ours
         origin = "/".join(referer.split("/", 3)[:3])
-    host = request.headers.get("host", "")
     return origin in (f"http://{host}", f"https://{host}")
+
+
+def _same_origin_scope(scope) -> bool:
+    return _origin_ok(_header(scope, b"sec-fetch-site"), _header(scope, b"origin"),
+                      _header(scope, b"referer"), _header(scope, b"host") or "")
+
+
+def same_origin(request: Request) -> bool:
+    h = request.headers
+    return _origin_ok(h.get("sec-fetch-site"), h.get("origin"), h.get("referer"),
+                      h.get("host", ""))
 
 
 async def verify_csrf(request: Request) -> None:

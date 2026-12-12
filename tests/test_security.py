@@ -295,3 +295,103 @@ def test_nan_quantity_in_a_file_is_a_clear_error():
     data = data.encode()
     with pytest.raises(InputError, match="quantity is not a number"):
         read_source("1c.csv", Source.ONEC, data)
+
+
+# --- found by attacking the panel (12.12.2026) ---------------------------------------
+
+
+@pytest.mark.parametrize("code", ["1e+999999", "1E+100000000", "4.6e+999"])
+def test_barcode_with_a_huge_exponent_is_junk_not_a_hang(code):
+    from stockmatch.normalize import barcode_key
+
+    assert barcode_key(code) == ""
+    assert barcode_key("4.60123456789E+12") == "4601234567890"
+
+
+def test_tiny_exponent_does_not_explode_into_zeros():
+    from stockmatch.normalize import parse_number
+
+    assert str(parse_number("1e-999999999")) == "0.000000"
+    assert parse_number("0.30000000000000004") == parse_number("0.3")
+
+
+def test_control_characters_do_not_break_the_excel_report(tmp_path):
+    from stockmatch import run_files
+    from stockmatch.normalize import clean_text
+    from stockmatch.report import write_excel
+
+    onec = tmp_path / "1c.csv"
+    onec.write_bytes("Номенклатура;Артикул;Количество\nКруж\x0bка\x01‮;K1;5\n".encode())
+    count = tmp_path / "c.csv"
+    count.write_bytes("Артикул;Наименование;Факт\nK2;Bad\x02name;3\n".encode())
+    write_excel(run_files(onec, count=count), io.BytesIO())
+    assert clean_text("a\x00b\x1bc​d") == "abcd"
+
+
+@pytest.mark.parametrize("value", ["1e999999", "NaN", "-1", "2000000"])
+def test_absurd_tolerance_is_a_form_error_and_leaves_no_run(client, value):
+    response = client.post("/runs", files={"onec": ("1c.csv", ONEC, "text/csv"),
+                                           "count": ("c.csv", COUNT, "text/csv")},
+                           data={"tolerance_pct": value})
+    assert response.status_code == 400
+    store = client.app.state.store
+    assert store._query("SELECT COUNT(*) FROM runs")[0][0] == 0
+
+
+@pytest.mark.parametrize("run_id", ["99999999999999999999999", "0", "-5"])
+def test_out_of_range_run_ids_are_404(client, run_id):
+    assert client.get(f"/runs/{run_id}").status_code in (404, 422)
+    assert client.get(f"/runs/{run_id}/result.json").status_code in (404, 422)
+
+
+def test_cross_site_post_is_refused_before_the_body_is_read(client):
+    sent = []
+
+    def body():
+        for _ in range(200):
+            sent.append(1)
+            yield b"x" * 1024 * 1024
+
+    response = client.post("/runs", content=body(), headers={
+        "origin": "https://evil.example", "content-type": "multipart/form-data; boundary=x"})
+    assert response.status_code == 403 and len(sent) < 200
+
+
+def test_chunked_body_over_the_cap_is_cut_off(tmp_path):
+    with Client(make_app(tmp_path, max_body=2 * 1024 * 1024)) as c:
+        c.get("/health")
+
+        def body():
+            yield (b"--x\r\nContent-Disposition: form-data; name=\"onec\"; "
+                   b"filename=\"a.csv\"\r\n\r\n")
+            for _ in range(10):
+                yield b"y" * 1024 * 1024
+            yield b"\r\n--x--\r\n"
+
+        response = c.post("/runs", content=body(),
+                          headers={"content-type": "multipart/form-data; boundary=x"})
+        assert response.status_code in (400, 413)
+        assert c.get("/health").status_code == 200
+
+
+def test_odata_rejects_overflowing_numbers_and_nested_json():
+    from stockmatch import onec_odata
+
+    with pytest.raises(InputError):
+        onec_odata._number("1e999999")
+    client = onec_odata.ODataClient(onec_odata.ODataSettings("https://1c.example.ru/o", "u", "p"))
+    chunks = [b"[" * 200_000, b""]
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, size):
+            return chunks.pop(0)
+
+    client._opener.open = lambda *a, **k: Answer()
+    with pytest.raises(InputError, match="not JSON"):
+        client.get("Catalog_X")

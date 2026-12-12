@@ -67,8 +67,10 @@ def _decimal(value: str) -> Decimal:
         number = Decimal(value.replace(",", "."))
     except InvalidOperation:
         raise argparse.ArgumentTypeError(f"not a number: {value}") from None
-    if number < 0:
+    if not number.is_finite() or number < 0:
         raise argparse.ArgumentTypeError("must be zero or more")
+    if number > 1_000_000:
+        raise argparse.ArgumentTypeError("too large")
     return number
 
 

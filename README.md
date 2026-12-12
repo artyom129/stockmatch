@@ -6,7 +6,7 @@
 It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.1.1-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,17 @@ It matches every product across the 1C report, the marketplace exports and a she
 ## What's new
 
 <details open>
+<summary><b>v1.1.1</b>: fixes from an attack run</summary>
+
+- A barcode like `1E+100000000` in a file froze the process while it built a 100-million-digit number. Now such exponents are junk, not codes
+- Control and bidi characters in a product name crashed the Excel report. They are stripped on read
+- A tolerance of `1e999999` or a run id beyond SQLite's range gave error 500 and could leave a half-made run. Now a form error or 404, and failed runs are always cleaned up
+- Cross-site POSTs are refused before the body is read, not after
+- OData answers with overflowing numbers or deeply nested JSON give a clear error
+
+</details>
+
+<details>
 <summary><b>v1.1</b>: security and a direct line to 1C</summary>
 
 - Password login for the panel (scrypt hash, signed session, lockout after 5 wrong tries). It refuses to listen on a network address without a password
@@ -202,7 +213,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-163 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
+178 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
 
 ## Project structure
 

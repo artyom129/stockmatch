@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -80,8 +81,10 @@ def _safe(value):
     Text from marketplace files ends up in Excel and in 1C, so a product called
     "=HYPERLINK(...)" or " =cmd|..." is written with a leading apostrophe.
     """
-    if isinstance(value, str) and value.lstrip(" ")[:1] in _FORMULA_START:
-        return "'" + value
+    if isinstance(value, str):
+        value = ILLEGAL_CHARACTERS_RE.sub("", value)
+        if value.lstrip(" ")[:1] in _FORMULA_START:
+            return "'" + value
     return value
 
 
