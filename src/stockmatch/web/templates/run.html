@@ -87,7 +87,7 @@
               <span>{{ channel_label[ln.channel] }}</span>
               <span>{{ ln.onec_qty|qty }} → {{ ln.channel_qty|qty }} pcs</span>
             </div>
-            <span class="share"><span style="width: {{ ((ln.amount|float|abs) / (worst|float) * 100)|round(1) }}%"></span></span>
+            <svg class="share" viewBox="0 0 100 2" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ ((ln.amount|float|abs) / (worst|float) * 100)|round(1) }}" height="2"/></svg>
           </div>
         </li>
         {% endfor %}
@@ -177,6 +177,7 @@
   </section>
 
   <form class="danger" method="post" action="/runs/{{ run.id }}/delete">
+    <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
     <button class="link-quiet" type="submit">Delete this run and its files</button>
   </form>
 </div>

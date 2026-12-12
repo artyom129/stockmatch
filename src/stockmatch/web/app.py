@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import io
+import mimetypes
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,10 +22,23 @@ from ..readers import read_source
 from ..reconcile import external_key, reconcile
 from ..report import correction_csv, write_excel
 from ..tables import InputError
-from .store import Store
+from .security import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    GuardMiddleware,
+    LoginLimiter,
+    SecurityConfig,
+    Sessions,
+    cookie_header,
+    safe_next,
+    verify_csrf,
+    verify_password,
+)
+from .store import Store, clean_filename
 from .visuals import ean13_svg, strip_svg
 
 HERE = Path(__file__).parent
+mimetypes.add_type("font/woff2", ".woff2")
 MAX_UPLOAD = 50 * 1024 * 1024
 ALLOWED = {".csv", ".txt", ".xlsx", ".xlsm"}
 PAGE_SIZE = 100
@@ -31,6 +46,8 @@ CHANNEL_ORDER = ["count", "ozon", "wb"]
 CHANNEL_LABEL = {s.value: s.label for s in Source}
 STATUS_LABEL = {s.value: s.label for s in Status}
 PROBLEMS = ["shortage", "surplus", "missing_in_channel", "not_in_onec", "review"]
+MAX_FIELD = 1000
+CSRF = [Depends(verify_csrf)]
 THIN_SPACE, NBSP = " ", " "
 
 
@@ -66,10 +83,33 @@ def when(value: str) -> str:
     return moment.strftime("%d %b %Y, %H:%M").lstrip("0")
 
 
-def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = None) -> FastAPI:
+def _short(value: str, label: str) -> str:
+    if len(value) > MAX_FIELD:
+        raise InputError(f"{label}: too long")
+    return value
+
+
+def _check_content(filename: str, suffix: str, data: bytes) -> None:
+    """The extension must match what is inside: no HTML or binaries posing as CSV."""
+    is_zip = data[:4] == b"PK\x03\x04"
+    if suffix in {".xlsx", ".xlsm"} and not is_zip:
+        raise InputError(f"{filename}: not an Excel workbook inside")
+    if suffix in {".csv", ".txt"} and (is_zip or b"\x00" in data[:65536]):
+        raise InputError(f"{filename}: binary data in a text file")
+
+
+def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = None,
+               security: SecurityConfig | None = None) -> FastAPI:
     store = Store(Path(data_dir), db_path)
-    app = FastAPI(title="stockmatch", version=__version__, docs_url=None, redoc_url=None)
+    security = security or SecurityConfig()
+    sessions = Sessions(security)
+    limiter = LoginLimiter(security)
+    app = FastAPI(title="stockmatch", version=__version__, docs_url=None, redoc_url=None,
+                  openapi_url=None)
     app.state.store = store
+    app.state.security = security
+    app.add_middleware(GuardMiddleware, config=security, sessions=sessions)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=security.allowed_hosts)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     env = templates.env
@@ -104,7 +144,47 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
     def index(request: Request):
         return home(request)
 
-    @app.post("/runs")
+    # --- login ----------------------------------------------------------------
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/"):
+        if not security.auth_enabled or request.state.authed:
+            return RedirectResponse(safe_next(next), status_code=303)
+        return render(request, "login.html", next=safe_next(next))
+
+    @app.post("/login", dependencies=CSRF)
+    def login(request: Request, password: str = Form(""), next: str = Form("/")):
+        target = safe_next(next)
+        if not security.auth_enabled:
+            return RedirectResponse(target, status_code=303)
+        address = request.client.host if request.client else "?"
+        wait = limiter.retry_after(address)
+        if wait:
+            response = render(request, "login.html", 429, next=target,
+                              error=f"Too many attempts. Try again in {wait // 60 + 1} min.")
+            response.headers["Retry-After"] = str(wait)
+            return response
+        if len(password) > 1024 or not verify_password(password, security.password_hash):
+            limiter.fail(address)
+            return render(request, "login.html", 401, next=target, error="Wrong password")
+        limiter.succeed(address)
+        response = RedirectResponse(target, status_code=303)
+        response.raw_headers.append((b"set-cookie", cookie_header(
+            SESSION_COOKIE, sessions.issue(), security,
+            max_age=int(security.session_hours * 3600))))
+        return response
+
+    @app.post("/logout", dependencies=CSRF)
+    def logout(request: Request):
+        sessions.revoke(request.cookies.get(SESSION_COOKIE))
+        response = RedirectResponse("/login" if security.auth_enabled else "/", status_code=303)
+        response.raw_headers.append((b"set-cookie", cookie_header(
+            SESSION_COOKIE, "", security, max_age=0)))
+        response.raw_headers.append((b"set-cookie", cookie_header(
+            CSRF_COOKIE, "", security, max_age=0)))
+        return response
+
+    @app.post("/runs", dependencies=CSRF)
     async def create_run(
         request: Request,
         onec: UploadFile | None = File(None),
@@ -119,23 +199,30 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         map_wb: str = Form(""),
         map_count: str = Form(""),
     ):
-        form = {"tolerance_units": tolerance_units, "tolerance_pct": tolerance_pct,
+        form = {"tolerance_units": tolerance_units[:50], "tolerance_pct": tolerance_pct[:50],
                 "include_reserved": include_reserved is not None,
                 "include_in_transit": include_in_transit is not None,
-                "map_ozon": map_ozon, "map_wb": map_wb, "map_count": map_count}
+                "map_ozon": map_ozon[:MAX_FIELD], "map_wb": map_wb[:MAX_FIELD],
+                "map_count": map_count[:MAX_FIELD]}
         try:
+            for value, label in ((tolerance_units, "Tolerance"), (tolerance_pct, "Tolerance %"),
+                                 (map_ozon, "Ozon warehouse"), (map_wb, "WB warehouse"),
+                                 (map_count, "Counted warehouse")):
+                _short(value, label)
             uploads = {}
             for source, upload in ((Source.ONEC, onec), (Source.OZON, ozon),
                                    (Source.WB, wb), (Source.COUNT, count)):
                 if upload is None or not upload.filename:
                     continue
-                suffix = Path(upload.filename).suffix.lower()
+                filename = clean_filename(upload.filename)
+                suffix = Path(filename).suffix.lower()
                 if suffix not in ALLOWED:
-                    raise InputError(f"{upload.filename}: use .xlsx or .csv")
+                    raise InputError(f"{filename}: use .xlsx or .csv")
                 data = await upload.read(MAX_UPLOAD + 1)
                 if len(data) > MAX_UPLOAD:
-                    raise InputError(f"{upload.filename}: larger than 50 MB")
-                uploads[source] = (upload.filename, data)
+                    raise InputError(f"{filename}: larger than 50 MB")
+                _check_content(filename, suffix, data)
+                uploads[source] = (filename, data)
             if Source.ONEC not in uploads:
                 raise InputError("Add the 1C stock report")
             if len(uploads) == 1:
@@ -155,7 +242,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
             return home(request, error=str(exc), form=form, status_code=400)
         return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
-    @app.post("/demo")
+    @app.post("/demo", dependencies=CSRF)
     def demo_run():
         folder = store.data_dir / "demo"
         paths = generate(folder, seed=7, size=1500)
@@ -247,12 +334,14 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         items.sort(key=lambda ln: -ln["score"])
         return render(request, "review.html", run=run, items=items)
 
-    @app.post("/runs/{run_id}/review")
+    @app.post("/runs/{run_id}/review", dependencies=CSRF)
     def decide(run_id: int, channel: str = Form(...), channel_sku: str = Form(...),
                product_key: str = Form(...), decision: str = Form(...)):
         load(run_id)
         if channel not in {"ozon", "wb", "count"} or decision not in {"accept", "reject"}:
             raise HTTPException(400, "Unknown channel or decision")
+        if len(channel_sku) > MAX_FIELD or len(product_key) > MAX_FIELD:
+            raise HTTPException(400, "Field too long")
         key = external_key(channel_sku)
         if not key:
             raise HTTPException(400, "Empty channel article")
@@ -263,7 +352,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         store.execute(run_id)
         return RedirectResponse(f"/runs/{run_id}/review", status_code=303)
 
-    @app.post("/runs/{run_id}/delete")
+    @app.post("/runs/{run_id}/delete", dependencies=CSRF)
     def delete(run_id: int):
         load(run_id)
         store.delete_run(run_id)
@@ -274,7 +363,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
     def recompute(run_id: int):
         run = load(run_id)
         folder = store.run_dir(run_id)
-        rows = {Source(name): read_source(folder / info["path"], Source(name))
+        rows = {Source(name): read_source(folder / Path(info["path"]).name, Source(name))
                 for name, info in run["files"].items()}
         onec = rows.pop(Source.ONEC)
         return run, reconcile(onec, rows, store.options_for(run["options"]))
@@ -306,8 +395,8 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
 
     @app.get("/health")
     def health():
-        store._db.execute("SELECT 1").fetchone()
-        return {"status": "ok", "version": __version__}
+        store.ping()
+        return {"status": "ok"}
 
     return app
 

@@ -34,6 +34,7 @@
         {% if ln.barcode %}{{ ean13_svg(ln.barcode, 32) }}{% endif %}
       </div>
       <form class="pair-actions" method="post" action="/runs/{{ run.id }}/review">
+        <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
         <input type="hidden" name="channel" value="{{ ln.channel }}">
         <input type="hidden" name="channel_sku" value="{{ ln.channel_sku }}">
         <input type="hidden" name="product_key" value="{{ ln.product_key }}">

@@ -70,7 +70,7 @@ def _catalog(rng: random.Random, size: int) -> list[dict]:
 
 
 def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, Path]:
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - demo data, seeded on purpose
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     catalog = _catalog(rng, size)
@@ -161,7 +161,7 @@ def generate(out_dir: Path | str, seed: int = 7, size: int = 1500) -> dict[str, 
             expected["wb"][item["sku"]] = status.value
 
     # Products that sit on marketplaces but were never entered in 1C.
-    strangers = _catalog(random.Random(seed + 1), 12)
+    strangers = _catalog(random.Random(seed + 1), 12)  # noqa: S311
     for number, item in enumerate(strangers):
         sku = f"ZZ-{number:03d}"
         item = {**item, "sku": sku, "name": f"Новинка без карточки 1С {number:03d} XYZ"}

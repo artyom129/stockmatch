@@ -71,9 +71,16 @@ def summarize(result: Result) -> list[ChannelSummary]:
     return [summaries[s] for s in order if s in summaries]
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+
+
 def _safe(value):
-    """Stop spreadsheet apps from running cell text as a formula."""
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+    """Stop spreadsheet apps from running cell text as a formula (CSV/DDE injection).
+
+    Text from marketplace files ends up in Excel and in 1C, so a product called
+    "=HYPERLINK(...)" or " =cmd|..." is written with a leading apostrophe.
+    """
+    if isinstance(value, str) and value.lstrip(" ")[:1] in _FORMULA_START:
         return "'" + value
     return value
 

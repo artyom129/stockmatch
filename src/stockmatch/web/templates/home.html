@@ -14,6 +14,7 @@
     {% endif %}
 
     <form class="slots" method="post" action="/runs" enctype="multipart/form-data" data-busy="Reconciling">
+      <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
       {% set slots = [
         ("onec", "1C stock report", "“Остатки товаров” or “Ведомость по товарам на складах” saved as .xlsx, or the stockmatch export from 1C", true),
         ("ozon", "Ozon FBO stock", "Stock report from the Ozon seller account, .csv or .xlsx", false),

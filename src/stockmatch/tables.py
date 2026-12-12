@@ -4,14 +4,28 @@ from __future__ import annotations
 
 import csv
 import io
+import zipfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+import openpyxl.xml
 from openpyxl import load_workbook
 
 from .normalize import clean_text
 
 HEADER_SCAN_ROWS = 40
+MAX_ROWS = 1_000_000
+MAX_COLUMNS = 500
+# Limits for what an .xlsx may unpack to: real stock reports are far below them,
+# a zip bomb is far above.
+MAX_UNPACKED = 512 * 1024 * 1024
+MAX_ZIP_ENTRIES = 2_000
+MAX_RATIO = 250
+
+# openpyxl parses XML through defusedxml when it is installed (no entity expansion,
+# no external entities). Refuse to run without it rather than parse unsafely.
+if not openpyxl.xml.DEFUSEDXML:  # pragma: no cover - guarded by the dependency list
+    raise ImportError("stockmatch needs the defusedxml package to read Excel files safely")
 
 
 class InputError(ValueError):
@@ -42,6 +56,37 @@ def _sniff_delimiter(sample: str) -> str:
     return best
 
 
+def _check_zip(data: bytes, name: str) -> None:
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise InputError(f"{name}: not a readable Excel file ({exc})") from exc
+    with archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_ZIP_ENTRIES:
+            raise InputError(f"{name}: too many parts inside the workbook")
+        total = 0
+        for entry in entries:
+            total += entry.file_size
+            ratio = entry.file_size / max(entry.compress_size, 1)
+            if entry.file_size > 1024 * 1024 and ratio > MAX_RATIO:
+                raise InputError(f"{name}: the workbook unpacks suspiciously large")
+        if total > MAX_UNPACKED:
+            raise InputError(f"{name}: the workbook unpacks to more than 512 MB")
+
+
+def _limited(rows: Iterable, name: str) -> list[list]:
+    result = []
+    for row in rows:
+        if len(result) >= MAX_ROWS:
+            raise InputError(f"{name}: more than {MAX_ROWS:,} rows".replace(",", " "))
+        row = list(row)
+        if len(row) > MAX_COLUMNS:
+            row = row[:MAX_COLUMNS]
+        result.append(row)
+    return result
+
+
 def read_rows(path: Path | str, data: bytes | None = None) -> list[list]:
     """Return all rows of the first meaningful sheet (Excel) or of a CSV file."""
     path = Path(path)
@@ -54,29 +99,36 @@ def read_rows(path: Path | str, data: bytes | None = None) -> list[list]:
         raise InputError(f"{path.name}: the file is empty")
 
     if suffix in {".xlsx", ".xlsm"} or data[:4] == b"PK\x03\x04":
+        _check_zip(data, path.name)
         try:
-            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            # keep_vba=False: macros in .xlsm are never loaded, let alone run.
+            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True,
+                                     keep_vba=False, keep_links=False)
         except Exception as exc:  # openpyxl raises many types for broken files
             raise InputError(f"{path.name}: not a readable Excel file ({exc})") from exc
         try:
-            sheets = []
+            # Reports usually sit on the first non-empty sheet.
             for sheet in workbook.worksheets:
-                rows = [list(row) for row in sheet.iter_rows(values_only=True)]
+                rows = _limited(sheet.iter_rows(values_only=True), path.name)
                 if any(any(cell not in (None, "") for cell in row) for row in rows):
-                    sheets.append(rows)
+                    return rows
+        except InputError:
+            raise
+        except Exception as exc:
+            raise InputError(f"{path.name}: not a readable Excel file ({exc})") from exc
         finally:
             workbook.close()
-        if not sheets:
-            raise InputError(f"{path.name}: the workbook has no data")
-        # Reports usually sit on the first non-empty sheet.
-        return sheets[0]
+        raise InputError(f"{path.name}: the workbook has no data")
 
     if suffix == ".xls":
         raise InputError(f"{path.name}: old .xls format; save the report as .xlsx or .csv")
 
     text = _decode(data)
     delimiter = _sniff_delimiter(text[:20000])
-    return [row for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+    try:
+        return _limited(csv.reader(io.StringIO(text), delimiter=delimiter), path.name)
+    except csv.Error as exc:
+        raise InputError(f"{path.name}: broken CSV ({exc})") from exc
 
 
 def header_text(cell) -> str:

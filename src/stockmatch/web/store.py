@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import threading
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -42,20 +44,44 @@ CREATE TABLE IF NOT EXISTS rejections (
 """
 
 
+STORED_SUFFIXES = {".csv", ".txt", ".xlsx", ".xlsm"}
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def clean_filename(name: str) -> str:
+    """The user's file name for display only: no folders, control or bidi characters."""
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if unicodedata.category(c)[0] != "C")
+    return name.strip(" .")[:200] or "file"
 
 
 class Store:
     def __init__(self, data_dir: Path, db_path: str | None = None):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":  # uploads hold cost prices: owner only
+            os.chmod(self.data_dir, 0o700)
         path = db_path or str(self.data_dir / "stockmatch.db")
-        self._lock = threading.Lock()
+        # One connection shared by the server threads, so every use goes through the lock.
+        self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
-        self._db.executescript(SCHEMA)
-        self._db.commit()
+        with self._lock:
+            self._db.execute("PRAGMA secure_delete = ON")
+            self._db.executescript(SCHEMA)
+            self._db.commit()
+        if os.name == "posix" and db_path != ":memory:":
+            os.chmod(path, 0o600)
+
+    def _query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
+
+    def ping(self) -> None:
+        self._query("SELECT 1")
 
     def close(self) -> None:
         self._db.close()
@@ -63,7 +89,7 @@ class Store:
     # --- runs ---------------------------------------------------------------
 
     def run_dir(self, run_id: int) -> Path:
-        return self.data_dir / "runs" / str(run_id)
+        return self.data_dir / "runs" / str(int(run_id))
 
     def create_run(self, label: str, uploads: dict[Source, tuple[str, bytes]],
                    options: dict) -> int:
@@ -81,10 +107,13 @@ class Store:
         folder.mkdir(parents=True, exist_ok=True)
         files = {}
         for source, (filename, data) in uploads.items():
-            suffix = Path(filename).suffix.lower() or ".csv"
+            suffix = Path(filename).suffix.lower()
+            if suffix not in STORED_SUFFIXES:
+                suffix = ".csv"
+            # The stored name is ours alone; the uploaded name is only shown.
             stored = folder / f"{source.value}{suffix}"
             stored.write_bytes(data)
-            files[source.value] = {"name": Path(filename).name, "path": stored.name}
+            files[source.value] = {"name": clean_filename(filename), "path": stored.name}
         with self._lock:
             self._db.execute("UPDATE runs SET files = ? WHERE id = ?",
                              (json.dumps(files, ensure_ascii=False), run_id))
@@ -104,7 +133,7 @@ class Store:
         rows = {}
         for source_name, info in run["files"].items():
             source = Source(source_name)
-            path = folder / info["path"]
+            path = folder / Path(info["path"]).name
             try:
                 rows[source] = read_source(path, source, path.read_bytes())
             except InputError as exc:
@@ -132,9 +161,10 @@ class Store:
         )
 
     def get_run(self, run_id: int) -> dict | None:
-        row = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-        if row is None:
+        rows = self._query("SELECT * FROM runs WHERE id = ?", (run_id,))
+        if not rows:
             return None
+        row = rows[0]
         return {
             "id": row["id"], "created_at": row["created_at"], "label": row["label"],
             "files": json.loads(row["files"]), "options": json.loads(row["options"]),
@@ -142,10 +172,18 @@ class Store:
         }
 
     def list_runs(self, limit: int = 20) -> list[dict]:
-        rows = self._db.execute(
-            "SELECT id FROM runs WHERE result IS NOT NULL ORDER BY id DESC LIMIT ?",
-            (limit,)).fetchall()
-        return [self.get_run(r["id"]) for r in rows]
+        rows = self._query(
+            "SELECT id FROM runs WHERE result IS NOT NULL ORDER BY id DESC LIMIT ?", (limit,))
+        return [run for r in rows if (run := self.get_run(r["id"])) is not None]
+
+    def purge(self, keep_days: int) -> int:
+        """Delete runs and their files older than keep_days. Returns how many went."""
+        cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
+        old = [r["id"] for r in self._query("SELECT id FROM runs WHERE created_at < ?",
+                                            (cutoff,))]
+        for run_id in old:
+            self.delete_run(run_id)
+        return len(old)
 
     def delete_run(self, run_id: int) -> None:
         with self._lock:
@@ -156,11 +194,11 @@ class Store:
     # --- decisions ----------------------------------------------------------
 
     def aliases(self) -> dict[tuple[str, str], str]:
-        rows = self._db.execute("SELECT source, ext_key, product_key FROM aliases").fetchall()
+        rows = self._query("SELECT source, ext_key, product_key FROM aliases")
         return {(r["source"], r["ext_key"]): r["product_key"] for r in rows}
 
     def rejections(self) -> set[tuple[str, str, str]]:
-        rows = self._db.execute("SELECT source, ext_key, product_key FROM rejections").fetchall()
+        rows = self._query("SELECT source, ext_key, product_key FROM rejections")
         return {(r["source"], r["ext_key"], r["product_key"]) for r in rows}
 
     def remember(self, source: str, ext_key: str, product_key: str) -> None:
@@ -182,6 +220,6 @@ class Store:
 
     def counts(self) -> dict[str, int]:
         return {
-            "aliases": self._db.execute("SELECT COUNT(*) FROM aliases").fetchone()[0],
-            "rejections": self._db.execute("SELECT COUNT(*) FROM rejections").fetchone()[0],
+            "aliases": self._query("SELECT COUNT(*) FROM aliases")[0][0],
+            "rejections": self._query("SELECT COUNT(*) FROM rejections")[0][0],
         }

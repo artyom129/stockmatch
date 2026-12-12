@@ -145,14 +145,110 @@ def cmd_demo(args) -> int:
     return cmd_run(args)
 
 
+def _read_secret_file(path: str) -> str:
+    try:
+        text = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc.strerror}") from None
+    if not text:
+        raise InputError(f"{path} is empty")
+    return text
+
+
+def security_from_args(args):
+    from .web.security import LOOPBACK_HOSTS, SecurityConfig, hash_password, is_loopback
+
+    hosts = list(LOOPBACK_HOSTS)
+    if not is_loopback(args.host) and args.host not in ("0.0.0.0", "::"):  # noqa: S104
+        hosts.append(args.host)
+    hosts += args.allowed_host or []
+    try:
+        config = SecurityConfig.from_env(allowed_hosts=hosts,
+                                         secure_cookies=args.secure_cookies)
+    except ValueError as exc:
+        raise InputError(str(exc)) from None
+    if args.password_file:
+        secret = _read_secret_file(args.password_file)
+        config.password_hash = secret if secret.startswith("scrypt$") else hash_password(secret)
+    if not is_loopback(args.host):
+        if not config.auth_enabled:
+            raise InputError(
+                f"--host {args.host} makes the panel reachable from the network. "
+                "Set a password first: STOCKMATCH_PASSWORD_HASH (see 'stockmatch hash-password'),"
+                " STOCKMATCH_PASSWORD or --password-file.")
+        if args.host in ("0.0.0.0", "::") and not args.allowed_host:  # noqa: S104
+            raise InputError("--host 0.0.0.0 needs --allowed-host with the name or address "
+                             "people will open, e.g. --allowed-host 192.168.1.20")
+    return config
+
+
 def cmd_serve(args) -> int:
     import uvicorn
 
     from .web.app import create_app
 
-    app = create_app(Path(args.data_dir))
-    print(f"stockmatch panel on http://{args.host}:{args.port}")
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    security = security_from_args(args)
+    app = create_app(Path(args.data_dir), security=security)
+    if args.keep_days:
+        removed = app.state.store.purge(args.keep_days)
+        if removed:
+            print(f"removed {removed} run(s) older than {args.keep_days} days")
+    scheme = "https" if args.secure_cookies else "http"
+    print(f"stockmatch panel on {scheme}://{args.host}:{args.port}"
+          + (" (password required)" if security.auth_enabled else ""))
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
+                server_header=False, forwarded_allow_ips=args.forwarded_allow_ips,
+                proxy_headers=bool(args.forwarded_allow_ips))
+    return EXIT_OK
+
+
+def cmd_fetch_1c(args) -> int:
+    import os
+    from datetime import datetime
+    from getpass import getpass
+
+    from .onec_odata import ODataSettings, fetch_stock, write_stock_csv
+
+    user = args.user or os.environ.get("STOCKMATCH_1C_USER")
+    if not user:
+        raise InputError("give --user or STOCKMATCH_1C_USER")
+    password = os.environ.get("STOCKMATCH_1C_PASSWORD")
+    if password is None:
+        if not sys.stdin.isatty():
+            raise InputError("set STOCKMATCH_1C_PASSWORD (no terminal to ask for it)")
+        password = getpass(f"1C password for {user}: ")
+    try:
+        if args.date:
+            day = datetime.strptime(args.date, "%Y-%m-%d")
+            at = day.replace(hour=23, minute=59, second=59)
+        else:
+            at = datetime.now().replace(microsecond=0)
+    except ValueError:
+        raise InputError("--date: use YYYY-MM-DD") from None
+    settings = ODataSettings(url=args.url, user=user, password=password,
+                             register=args.register, resource=args.resource,
+                             price_kind=args.price_kind, timeout=args.timeout,
+                             ca_file=args.ca_file, allow_http=args.allow_http)
+    started = time.perf_counter()
+    rows = fetch_stock(settings, at)
+    path = write_stock_csv(rows, args.output)
+    print(f"{len(rows)} stock rows on {at:%d.%m.%Y %H:%M} from 1C in "
+          f"{time.perf_counter() - started:.1f} s")
+    print(f"wrote {path}")
+    return EXIT_OK
+
+
+def cmd_hash_password(args) -> int:
+    from getpass import getpass
+
+    from .web.security import hash_password
+
+    first = getpass("New panel password: ")
+    if len(first) < 10:
+        raise InputError("use at least 10 characters")
+    if getpass("Repeat: ") != first:
+        raise InputError("the passwords differ")
+    print(hash_password(first))
     return EXIT_OK
 
 
@@ -205,7 +301,39 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--data-dir", default="stockmatch_data",
                        help="where runs and uploaded files are kept")
+    serve.add_argument("--password-file",
+                       help="file with the panel password or its scrypt hash")
+    serve.add_argument("--allowed-host", action="append", metavar="HOST",
+                       help="extra Host name the panel answers to (repeatable)")
+    serve.add_argument("--secure-cookies", action="store_true",
+                       help="behind HTTPS: Secure cookies and HSTS")
+    serve.add_argument("--forwarded-allow-ips", default=None, metavar="IPS",
+                       help="reverse proxy address(es) whose X-Forwarded-* headers to trust")
+    serve.add_argument("--keep-days", type=int, default=0, metavar="N",
+                       help="on start, delete runs and uploaded files older than N days")
     serve.set_defaults(func=cmd_serve)
+
+    fetch = sub.add_parser("fetch-1c", help="download stock from 1C through OData")
+    fetch.add_argument("--url", required=True,
+                       help="OData root, e.g. https://1c.example.ru/trade/odata/standard.odata")
+    fetch.add_argument("--user", help="1C user (or STOCKMATCH_1C_USER); the password is read "
+                                      "from STOCKMATCH_1C_PASSWORD or asked for")
+    fetch.add_argument("--date", help="stock at the end of this day, YYYY-MM-DD (default: now)")
+    fetch.add_argument("--price-kind", help="price kind for cost, e.g. Закупочная")
+    fetch.add_argument("--register", default="ТоварыНаСкладах",
+                       help="accumulation register with stock (default: ТоварыНаСкладах)")
+    fetch.add_argument("--resource", default="ВНаличии",
+                       help="quantity resource of that register (default: ВНаличии)")
+    fetch.add_argument("--ca-file", help="CA bundle for a self-signed 1C certificate")
+    fetch.add_argument("--allow-http", action="store_true",
+                       help="allow plain http to a non-local server (password is visible)")
+    fetch.add_argument("--timeout", type=float, default=60, help="seconds per request")
+    fetch.add_argument("-o", "--output", default="1c_stock.csv", help="CSV to write")
+    fetch.set_defaults(func=cmd_fetch_1c)
+
+    hashpw = sub.add_parser("hash-password",
+                            help="print a scrypt hash for STOCKMATCH_PASSWORD_HASH")
+    hashpw.set_defaults(func=cmd_hash_password)
     return parser
 
 

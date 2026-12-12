@@ -43,7 +43,7 @@ def strip_svg(statuses: list[str], height: int = 56) -> Markup:
         x = index * slot + (slot - weight) / 2
         bars.append(f'<rect x="{x:.1f}" y="0" width="{weight}" height="{height}" '
                     f'class="bar s-{bucket["status"]}"/>')
-    return Markup(
+    return Markup(  # noqa: S704 - numbers and enum statuses only
         f'<svg class="strip" viewBox="0 0 {width} {height}" preserveAspectRatio="none" '
         f'role="img" aria-label="Run strip: one bar per group of products">'
         + "".join(bars) + "</svg>")
@@ -90,6 +90,6 @@ def ean13_svg(code: str, height: int = 44) -> Markup:
             x = run
         else:
             x += 1
-    return Markup(
+    return Markup(  # noqa: S704 - code is checked to be 13 ASCII digits
         f'<svg class="ean" viewBox="0 0 95 {height + 5}" role="img" '
         f'aria-label="EAN-13 {code}">' + "".join(bars) + "</svg>")

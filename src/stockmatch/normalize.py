@@ -43,9 +43,9 @@ def parse_number(value) -> Decimal | None:
     if isinstance(value, bool):
         raise ValueError(f"not a number: {value!r}")
     if isinstance(value, int):
-        return Decimal(value)
+        return _bounded(Decimal(value), value)
     if isinstance(value, float):
-        return Decimal(repr(value))
+        return _bounded(Decimal(repr(value)), value)
     text = _NUMBER_NOISE.sub("", str(value)).strip()
     if text in {"", "-", "—"}:
         return None
@@ -67,7 +67,17 @@ def parse_number(value) -> Decimal | None:
         number = Decimal(text)
     except InvalidOperation as exc:
         raise ValueError(f"not a number: {value!r}") from exc
-    return -number if negative else number
+    return _bounded(-number if negative else number, value)
+
+
+MAX_ABS = Decimal("1e12")
+
+
+def _bounded(number: Decimal, original) -> Decimal:
+    """NaN, infinities and absurd exponents would poison every sum after them."""
+    if not number.is_finite() or abs(number) >= MAX_ABS:
+        raise ValueError(f"not a usable number: {original!r}")
+    return number
 
 
 def _ean_check_digit(body: str) -> int:
@@ -78,7 +88,7 @@ def _ean_check_digit(body: str) -> int:
 
 
 def is_valid_ean(code: str) -> bool:
-    if not code.isdigit() or len(code) not in (8, 12, 13, 14):
+    if not (code.isascii() and code.isdigit()) or len(code) not in (8, 12, 13, 14):
         return False
     return _ean_check_digit(code[:-1]) == int(code[-1])
 

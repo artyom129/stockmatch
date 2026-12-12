@@ -6,7 +6,7 @@
 It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.0-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.1-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,20 @@ It matches every product across the 1C report, the marketplace exports and a she
 ## What's new
 
 <details open>
+<summary><b>v1.1</b>: security and a direct line to 1C</summary>
+
+- Password login for the panel (scrypt hash, signed session, lockout after 5 wrong tries). It refuses to listen on a network address without a password
+- CSRF token on every form plus an Origin check, Host allow-list, strict Content-Security-Policy, no caching of pages with data
+- Upload checks: content must match the extension, xlsx zip bombs and XML entity tricks are refused, row and size limits, NaN and absurd numbers rejected
+- Formula injection closed in Excel, CSV and the 1C correction file, including leading spaces and full-width signs
+- Fonts served by the panel itself, no third-party requests
+- `stockmatch fetch-1c`: stock straight from the 1C base through OData, HTTPS only, password from the environment, redirects not followed
+- The 1C processor builds the file in memory (works in safe mode), checks read rights, finds `ЦеныНоменклатуры25`, works in the web client
+- CI: bandit rules in ruff, `pip-audit`, pinned actions, read-only token, Dependabot
+
+</details>
+
+<details>
 <summary><b>v1.0</b></summary>
 
 - Reads the 1C “Остатки товаров” report exactly as 1C saves it (warehouse groups, two-row header, totals) and the stockmatch export from 1C
@@ -118,6 +132,16 @@ The panel:
 stockmatch serve            # http://127.0.0.1:8000, “Try demo data” fills it in a few seconds
 ```
 
+For the office network, set a password first. The panel will not start on a network address without one:
+
+```bash
+stockmatch hash-password                       # prints scrypt$...
+export STOCKMATCH_PASSWORD_HASH='scrypt$...'
+stockmatch serve --host 192.168.1.20 --allowed-host 192.168.1.20 --keep-days 30
+```
+
+Behind an HTTPS reverse proxy add `--secure-cookies --forwarded-allow-ips 127.0.0.1`. More in [SECURITY.md](SECURITY.md).
+
 ### Options
 
 | Flag | What it does |
@@ -131,10 +155,23 @@ stockmatch serve            # http://127.0.0.1:8000, “Try demo data” fills i
 
 ## Getting stock out of 1C
 
-Two ways, both described in [onec/README.md](onec/README.md) (in Russian, for whoever works in 1C):
+Three ways, all described in [onec/README.md](onec/README.md) (in Russian, for whoever works in 1C):
 
 1. The standard “Остатки товаров” report saved as `.xlsx`. Nothing changes in 1C.
-2. An external processor, code in [onec/ВыгрузкаОстатковStockmatch.bsl](onec/ВыгрузкаОстатковStockmatch.bsl). One click writes `sku;barcode;name;warehouse;qty;unit;cost`. It reads `ТоварыНаСкладах` in УТ 11, КА 2 and ERP 2, and account 41.01 in Бухгалтерия 3.0.
+2. An external processor, code in [onec/ВыгрузкаОстатковStockmatch.bsl](onec/ВыгрузкаОстатковStockmatch.bsl). One click writes `sku;barcode;name;warehouse;qty;unit;cost`. It reads `ТоварыНаСкладах` in УТ 11, КА 2 and ERP 2, and account 41.01 in Бухгалтерия 3.0, with the user's own rights.
+3. Straight from the base through the standard OData interface:
+
+```bash
+export STOCKMATCH_1C_USER=stockmatch STOCKMATCH_1C_PASSWORD=...
+stockmatch fetch-1c --url https://1c.example.ru/trade/odata/standard.odata --price-kind "Закупочная"
+stockmatch run --onec 1c_stock.csv --ozon ozon.csv --wb wb.xlsx
+```
+
+The password never goes on the command line or into the URL, plain http needs an explicit flag, and redirects are not followed, so the password cannot leak to another host.
+
+## Security
+
+The panel holds stock and cost prices, so it is locked down even on `127.0.0.1`: optional password login with lockout, CSRF tokens and an Origin check on every form, a Host allow-list against DNS rebinding, a strict CSP, upload checks against zip bombs, XML entities and formula injection. [SECURITY.md](SECURITY.md) lists every measure and how to report a problem.
 
 ## Screenshots
 
@@ -165,7 +202,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-105 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, and the demo with its known answer. GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13.
+163 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
 
 ## Project structure
 
@@ -177,8 +214,9 @@ src/stockmatch/
 ├── reconcile.py     warehouses, matching, statuses
 ├── report.py        summary, Excel, CSV, JSON, 1C correction
 ├── demo.py          demo files with a known answer
-├── cli.py           run, demo, serve
-└── web/             FastAPI panel, SQLite store, SVG strip and EAN-13
+├── onec_odata.py    stock from 1C through OData
+├── cli.py           run, demo, serve, fetch-1c, hash-password
+└── web/             FastAPI panel, security layer, SQLite store, SVG strip and EAN-13
 onec/                1C export processor code and instructions
 examples/            small sample files, aliases, expected answer
 tests/               pytest suite
@@ -186,9 +224,9 @@ tests/               pytest suite
 
 ## Limits
 
-- The 1C processor is written for standard УТ 11 and Бухгалтерия 3.0 and has not yet run in a working base. Newer УТ releases keep prices in `ЦеныНоменклатуры25`; the query names one register, so it is a one-word change.
+- The 1C processor and the OData client are written for standard УТ 11 / КА 2 / ERP 2 (and Бухгалтерия 3.0 for the processor) and are tested against a fake of the 1C interface, not yet in a working base.
 - Old `.xls` files are refused with a hint to save them as `.xlsx`.
-- The panel has no login. It is meant for the seller's own computer or a company network.
+- One password for the whole panel, no user accounts or roles. For the internet, put it behind an HTTPS reverse proxy.
 
 ## License
 

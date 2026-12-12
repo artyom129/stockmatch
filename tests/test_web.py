@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from stockmatch.web.app import create_app, money, qty, signed
+from stockmatch.web.security import SecurityConfig
 from stockmatch.web.visuals import ean13_modules, ean13_svg, strip_buckets, strip_svg
 
 ONEC = ("Номенклатура;Артикул;Штрихкод;Склад;Количество;Себестоимость\n"
@@ -12,10 +13,27 @@ COUNT = "Артикул;Факт\nKR-1;8\nTH-1;4\nZZ-9;1\n".encode()
 OZON = "Артикул;Название товара;Доступно к продаже\nNEW-7;Плед флисовый 130x170 серый;6\n".encode()
 
 
+class Client(TestClient):
+    """Test client that sends the CSRF token like the panel's own forms do."""
+
+    def post(self, url, data=None, **kwargs):
+        data = dict(data or {})
+        if "csrf_token" not in data:
+            if not self.cookies.get("sm_csrf"):
+                self.get("/health")
+            data["csrf_token"] = self.cookies.get("sm_csrf")
+        return super().post(url, data=data, **kwargs)
+
+
+def make_app(path, **security):
+    return create_app(path, ":memory:",
+                      SecurityConfig(allowed_hosts=["testserver"], **security))
+
+
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
-    app = create_app(tmp_path_factory.mktemp("data"), ":memory:")
-    with TestClient(app) as c:
+    app = make_app(tmp_path_factory.mktemp("data"))
+    with Client(app) as c:
         yield c
 
 
@@ -77,8 +95,8 @@ def test_review_accept_is_remembered_and_reject_is_not_suggested(client):
 
 
 def test_reject_turns_suggestion_into_not_in_onec(tmp_path):
-    app = create_app(tmp_path, ":memory:")
-    with TestClient(app) as c:
+    app = make_app(tmp_path)
+    with Client(app) as c:
         url = upload(c, onec=ONEC, ozon=OZON).headers["location"]
         c.post(url + "/review", data={"channel": "ozon", "channel_sku": "NEW-7",
                                       "product_key": "PL1", "decision": "reject"})
