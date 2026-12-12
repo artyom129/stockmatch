@@ -1,21 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Log in · stockmatch{% endblock %}
+{% block title %}Log in, stockmatch{% endblock %}
 {% block content %}
-<section class="login enter">
+<section class="login settle">
   <h1>Log in</h1>
   <p class="lede">This panel holds stock and cost prices. Enter the password set for this server.</p>
-  {% if error %}
-  <div class="notice" role="alert">
-    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-    <span>{{ error }}</span>
+  <div class="zone">
+    {% if error %}
+    <div class="notice" role="alert">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span>{{ error }}</span>
+    </div>
+    {% endif %}
+    <form method="post" action="/login" class="login-form">
+      <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label class="field"><span>Password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus maxlength="1024"></label>
+      <div class="actions"><button class="btn btn-primary" type="submit">Log in</button></div>
+    </form>
   </div>
-  {% endif %}
-  <form method="post" action="/login" class="login-form">
-    <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
-    <input type="hidden" name="next" value="{{ next }}">
-    <label class="field"><span>Password</span>
-      <input type="password" name="password" autocomplete="current-password" required autofocus maxlength="1024"></label>
-    <div class="actions"><button class="btn btn-primary" type="submit">Log in</button></div>
-  </form>
 </section>
 {% endblock %}

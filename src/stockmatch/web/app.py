@@ -133,12 +133,15 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
     def home(request: Request, error: str | None = None, form: dict | None = None,
              status_code: int = 200):
         runs = []
-        for run in store.list_runs(12):
+        for run in store.list_runs(8):
             summary = run["result"]["summary"]
             problems = sum(sum(s["counts"].get(p, 0) for p in PROBLEMS) for s in summary)
             short = sum(Decimal(s["amount_short"]) for s in summary)
+            lines = sorted(run["result"]["lines"],
+                           key=lambda ln: (ln["sku"] or ln["channel_sku"]).upper())
             runs.append({**run, "problems": problems, "short": short,
-                         "channels": [s["channel"] for s in summary]})
+                         "channels": [s["channel"] for s in summary],
+                         "strip": strip_svg([ln["status"] for ln in lines], height=14)})
         trend, recurring = _history(store.list_runs(TREND_RUNS))
         return render(request, "home.html", status_code, runs=runs, error=error,
                       form=form or {}, decisions=store.counts(),
@@ -240,7 +243,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
                                   for k, v in (("ozon", map_ozon), ("wb", map_wb),
                                                ("count", map_count)) if v.strip()},
             }
-            label = " · ".join(CHANNEL_LABEL[s.value] for s in uploads if s is not Source.ONEC)
+            label = ", ".join(CHANNEL_LABEL[s.value] for s in uploads if s is not Source.ONEC)
             run_id = store.create_run(f"1C vs {label}", uploads, options)
         except InputError as exc:
             return home(request, error=str(exc), form=form, status_code=400)
@@ -260,7 +263,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         }
         options = {"tolerance_units": "0", "tolerance_pct": "0", "include_reserved": True,
                    "include_in_transit": True, "warehouse_map": {}}
-        run_id = store.create_run("Demo: 1C vs Physical count · Ozon · Wildberries",
+        run_id = store.create_run("Demo: 1C vs shelf, Ozon, Wildberries",
                                   uploads, options)
         return RedirectResponse(f"/runs/{run_id}", status_code=303)
 

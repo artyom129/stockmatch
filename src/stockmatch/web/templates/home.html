@@ -1,71 +1,76 @@
 {% extends "base.html" %}
-{% block title %}Runs · stockmatch{% endblock %}
+{% block title %}stockmatch{% endblock %}
 {% block content %}
 <div class="home">
-  <section class="intake enter">
-    <h1>Reconcile stock</h1>
-    <p class="lede">Compare the 1C stock report with Ozon, Wildberries and a shelf count. Products are matched by article, barcode and name, and every difference gets its value in rubles.</p>
-
-    {% if error %}
-    <div class="notice" role="alert">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-      <span>{{ error }}</span>
+  <section class="intake settle">
+    <div class="intro">
+      <h1>Where did the stock go?</h1>
+      <p class="lede">Put the 1C stock report next to what Ozon, Wildberries and the shelf say. Every product is matched by article, barcode or name, and every gap gets its price in rubles.</p>
     </div>
-    {% endif %}
 
-    <form class="slots" method="post" action="/runs" enctype="multipart/form-data" data-busy="Reconciling">
+    <form method="post" action="/runs" enctype="multipart/form-data" data-busy="Reconciling">
       <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">
-      {% set slots = [
-        ("onec", "1C stock report", "“Остатки товаров” or “Ведомость по товарам на складах” saved as .xlsx, or the stockmatch export from 1C", true),
-        ("ozon", "Ozon FBO stock", "Stock report from the Ozon seller account, .csv or .xlsx", false),
-        ("wb", "Wildberries stock", "Stock by warehouse from the Wildberries seller account, .xlsx or .csv", false),
-        ("count", "Shelf count", "Barcode or article and the counted quantity, .csv or .xlsx", false),
-      ] %}
-      {% for name, title, hint, required in slots %}
-      <label class="slot" for="f-{{ name }}">
-        <span class="slot-text">
-          <span class="slot-title">{{ title }}{% if required %} <span class="muted">required</span>{% endif %}</span>
-          <span class="slot-hint">{{ hint }}</span>
-        </span>
-        <span class="slot-file">
-          <input id="f-{{ name }}" type="file" name="{{ name }}" accept=".xlsx,.xlsm,.csv,.txt" {% if required %}required{% endif %}>
-          <span class="file-name mono" data-empty="No file">No file</span>
-          <span class="btn btn-quiet btn-sm" aria-hidden="true">Choose</span>
-        </span>
-      </label>
-      {% endfor %}
-
-      <details class="options" {% if form.map_ozon or form.map_wb or form.map_count %}open{% endif %}>
-        <summary>
-          <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-          Options
-        </summary>
-        <div class="options-grid">
-          <label class="field"><span>Ignore differences up to, units</span>
-            <input name="tolerance_units" inputmode="decimal" value="{{ form.tolerance_units or '0' }}"></label>
-          <label class="field"><span>Ignore differences up to, % of 1C</span>
-            <input name="tolerance_pct" inputmode="decimal" value="{{ form.tolerance_pct or '0' }}"></label>
-          <label class="check"><input type="checkbox" name="include_reserved" {% if form.get('include_reserved', true) %}checked{% endif %}> Count Ozon reserve as stock</label>
-          <label class="check"><input type="checkbox" name="include_in_transit" {% if form.get('include_in_transit', true) %}checked{% endif %}> Count Wildberries “on the way to client” as stock</label>
-          <p class="field-note">1C warehouses are found by name: “Ozon”, “Wildberries” or “WB”, and the one left is the counted shelf. Name them here when yours are called differently, several with “|”.</p>
-          <label class="field"><span>1C warehouse for Ozon</span><input name="map_ozon" value="{{ form.map_ozon or '' }}" placeholder="Склад Ozon FBO"></label>
-          <label class="field"><span>1C warehouse for Wildberries</span><input name="map_wb" value="{{ form.map_wb or '' }}" placeholder="Склад Wildberries"></label>
-          <label class="field"><span>1C warehouse that was counted</span><input name="map_count" value="{{ form.map_count or '' }}" placeholder="Основной склад"></label>
+      <div class="zone">
+        {% if error %}
+        <div class="notice" role="alert">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>{{ error }}</span>
         </div>
-      </details>
+        {% endif %}
+        <div class="bays">
+          {% set bays = [
+            ("onec", "What 1C says", "“Остатки товаров” or “Ведомость по товарам на складах” saved as .xlsx, or the stockmatch export from 1C", true),
+            ("ozon", "Ozon FBO", "Stock report from the seller account, .csv or .xlsx", false),
+            ("wb", "Wildberries", "Stock by warehouse from the seller account, .xlsx or .csv", false),
+            ("count", "Shelf count", "Barcode or article and the counted quantity", false),
+          ] %}
+          {% for name, title, hint, required in bays %}
+          <label class="bay {% if required %}bay-books{% endif %}" for="f-{{ name }}">
+            <span class="bay-text">
+              <span class="bay-title">{{ title }}{% if required %}<span class="bay-need">required</span>{% endif %}</span>
+              <span class="bay-hint">{{ hint }}</span>
+            </span>
+            <span class="bay-file">
+              <input id="f-{{ name }}" type="file" name="{{ name }}" accept=".xlsx,.xlsm,.csv,.txt" {% if required %}required{% endif %}>
+              <span class="file-name" data-empty="No file yet">No file yet</span>
+              <span class="bay-pick" aria-hidden="true">Choose</span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
 
-      <div class="actions">
-        <button class="btn btn-primary" type="submit">Reconcile</button>
-        <button class="btn btn-quiet" type="submit" formaction="/demo" formnovalidate formenctype="application/x-www-form-urlencoded">Try demo data</button>
+        <details class="options" {% if form.map_ozon or form.map_wb or form.map_count %}open{% endif %}>
+          <summary>
+            <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            Tolerances and warehouse names
+          </summary>
+          <div class="options-grid">
+            <label class="field"><span>Ignore differences up to, units</span>
+              <input name="tolerance_units" inputmode="decimal" value="{{ form.tolerance_units or '0' }}"></label>
+            <label class="field"><span>Ignore differences up to, % of 1C</span>
+              <input name="tolerance_pct" inputmode="decimal" value="{{ form.tolerance_pct or '0' }}"></label>
+            <label class="check"><input type="checkbox" name="include_reserved" {% if form.get('include_reserved', true) %}checked{% endif %}> Count Ozon reserve as stock</label>
+            <label class="check"><input type="checkbox" name="include_in_transit" {% if form.get('include_in_transit', true) %}checked{% endif %}> Count Wildberries “on the way to client” as stock</label>
+            <p class="field-note">1C warehouses are found by name: “Ozon”, “Wildberries” or “WB”, and the one left is the counted shelf. Name yours here when they are called differently, several with “|”.</p>
+            <label class="field"><span>1C warehouse for Ozon</span><input name="map_ozon" value="{{ form.map_ozon or '' }}" placeholder="Склад Ozon FBO"></label>
+            <label class="field"><span>1C warehouse for Wildberries</span><input name="map_wb" value="{{ form.map_wb or '' }}" placeholder="Склад Wildberries"></label>
+            <label class="field"><span>1C warehouse that was counted</span><input name="map_count" value="{{ form.map_count or '' }}" placeholder="Основной склад"></label>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Reconcile stock</button>
+          <button class="btn btn-quiet" type="submit" formaction="/demo" formnovalidate formenctype="application/x-www-form-urlencoded">Try demo data</button>
+        </div>
       </div>
     </form>
   </section>
 
-  <aside class="history enter">
-    <div class="section-head">
+  <aside class="history settle-2">
+    <div class="floor-head">
       <h2>Recent runs</h2>
       {% if decisions.aliases or decisions.rejections %}
-      <span class="mono muted">{{ decisions.aliases }} remembered · {{ decisions.rejections }} rejected</span>
+      <span class="muted">{{ decisions.aliases }} pairs remembered</span>
       {% endif %}
     </div>
     {% if runs %}
@@ -75,37 +80,38 @@
         <a href="/runs/{{ run.id }}" class="runrow">
           <span class="runrow-top">
             <span class="runrow-label">{{ run.label }}</span>
-            <span class="mono muted">#{{ run.id }}</span>
+            <span class="runrow-id">#{{ run.id }}</span>
           </span>
-          <span class="runrow-meta mono">
+          {{ run.strip }}
+          <span class="runrow-meta">
             <span>{{ run.created_at|when }}</span>
             <span>{{ run.problems }} to look at</span>
-            <span class="ink-short">{{ (-run.short)|money }}</span>
+            <span class="runrow-loss">{{ (-run.short)|money }}</span>
           </span>
         </a>
       </li>
       {% endfor %}
     </ol>
     {% else %}
-    <p class="empty">No runs yet. The demo data has 1 500 products across four files with a known answer, so you can see a full report in a few seconds.</p>
+    <p class="empty">No runs yet. The demo has 1 500 products across four files with a known answer; each press adds the next week of the same shop.</p>
     {% endif %}
   </aside>
 </div>
 
 {% if trend_svg %}
-<section class="trends enter" aria-labelledby="trends-title">
-  <div class="panel trend-panel">
+<section class="trends" aria-labelledby="trends-title">
+  <div class="sheet">
     <div class="section-head">
       <h2 id="trends-title">Losses per run</h2>
-      <span class="legend mono"><span class="key t-short"></span>counted shortage<span class="key t-miss"></span>not listed by the channel</span>
+      <span class="legend"><span class="key t-short"></span>counted shortage<span class="key t-miss"></span>not listed by the channel</span>
     </div>
     {{ trend_svg }}
     <p class="field-note">Last {{ trend|length }} runs, oldest on the left. Hover a bar for the sums.</p>
   </div>
-  <div class="panel recurring">
+  <div class="sheet recurring">
     <div class="section-head">
       <h2>Short again and again</h2>
-      <span class="mono muted">last runs, newest right</span>
+      <span class="muted">newest run on the right</span>
     </div>
     {% if recurring %}
     <ol class="recurring-list">
@@ -113,7 +119,7 @@
       <li>
         <span class="rec-text">
           <span class="rec-name">{{ item.name }}</span>
-          <span class="mono muted">{{ item.sku }} · {{ channel_label[item.channel] }} · {{ item.count }} times · {{ (-item.amount)|money }}</span>
+          <span class="rec-meta">{{ item.sku }}, {{ channel_label[item.channel] }}: short {{ item.count }} times, {{ (-item.amount)|money }}</span>
         </span>
         <span class="marks" aria-label="{{ item.count }} shortages in the last runs">
           {% for mark in item.marks %}<span class="mark-dot {{ mark or 'none' }}"></span>{% endfor %}

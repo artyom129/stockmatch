@@ -177,7 +177,7 @@ def run_sync(config_path: Path, *, endpoints: Endpoints | None = None,
         write_correction(result, out_dir / "1c_correction.csv")
     out(f"report in {out_dir} ({time.perf_counter() - started:.1f} s)")
 
-    label = "Sync: 1C vs " + " · ".join(s.label for s in files if s is not Source.ONEC)
+    label = "Sync: 1C vs " + ", ".join(s.label for s in files if s is not Source.ONEC)
     if store is not None:
         try:
             uploads = {s: (p.name, p.read_bytes()) for s, p in files.items()}

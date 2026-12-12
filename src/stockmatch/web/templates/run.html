@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Run #{{ run.id }} · stockmatch{% endblock %}
+{% block title %}Run #{{ run.id }}, stockmatch{% endblock %}
 {% block content %}
 <div class="run">
-  <header class="run-head enter">
+  <header class="run-head settle">
     <div>
       <a class="back" href="/">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>Runs
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>All runs
       </a>
       <h1>{{ run.label }}</h1>
-      <p class="run-meta mono">
-        <span>#{{ run.id }}</span><span>{{ run.created_at|when }}</span>
-        {% for source, info in run.files.items() %}<span title="{{ channel_label[source] }}">{{ info.name }}</span>{% endfor %}
-      </p>
+      <div class="files">
+        <span class="file-chip">Run #{{ run.id }}, {{ run.created_at|when }}</span>
+        {% for source, info in run.files.items() %}<span class="file-chip">{{ channel_label[source] }}: <b>{{ info.name }}</b></span>{% endfor %}
+      </div>
     </div>
     <div class="run-actions">
       <a class="btn btn-primary" href="/runs/{{ run.id }}/report.xlsx">
@@ -19,49 +19,43 @@
       {% if has_count %}
       <a class="btn btn-quiet" href="/runs/{{ run.id }}/correction.csv">1C correction file</a>
       {% endif %}
-      <a class="link-quiet mono" href="/runs/{{ run.id }}/result.json">JSON</a>
+      <a class="link-quiet" href="/runs/{{ run.id }}/result.json">JSON</a>
     </div>
   </header>
 
-  <section class="stats enter">
-    <div class="stat">
-      <span class="stat-label">Shortage</span>
-      <span class="stat-figure">{{ (-totals.short)|money }}</span>
-      <span class="stat-note">{% if totals.missing %}plus {{ totals.missing|money }} in rows a channel did not list{% else %}at 1C cost, all channels{% endif %}</span>
+  <section class="verdict settle-2" aria-label="Result">
+    <div class="zone">
+      <span class="verdict-label">Shortage at 1C cost, all channels</span>
+      <span class="verdict-figure">{{ (-totals.short)|money }}</span>
+      <div class="hazard" aria-hidden="true"></div>
+      <p class="verdict-note">{% if totals.missing %}Plus {{ totals.missing|money }} in rows a channel did not list at all.{% else %}Every 1C row was listed by its channel.{% endif %}</p>
     </div>
-    <div class="stat">
-      <span class="stat-label">Surplus</span>
-      <span class="stat-figure">{{ totals.over|money }}</span>
-      <span class="stat-note">at 1C cost, all channels</span>
-    </div>
-    <div class="stat">
-      <span class="stat-label">Lines with a difference</span>
-      <span class="stat-figure">{{ totals.differences }}</span>
-      <span class="stat-note">plus {{ totals.not_in_onec }} products not in 1C</span>
-    </div>
-    <a class="stat stat-link {% if totals.review %}stat-attention{% endif %}" href="/runs/{{ run.id }}/review">
-      <span class="stat-label">Matched by name only</span>
-      <span class="stat-figure">{{ totals.review }}</span>
-      <span class="stat-note">{% if totals.review %}confirm or reject each one{% else %}nothing to confirm{% endif %}</span>
-    </a>
+    <ul class="facts">
+      <li><div class="fact"><span class="fact-name">Surplus</span><span class="fact-value over">{{ totals.over|money }}</span></div></li>
+      <li><div class="fact"><span class="fact-name">Lines with a difference</span><span class="fact-value">{{ totals.differences }}</span></div></li>
+      <li><div class="fact"><span class="fact-name">Products 1C does not know</span><span class="fact-value">{{ totals.not_in_onec }}</span></div></li>
+      <li><a class="fact {% if totals.review %}attention{% endif %}" href="/runs/{{ run.id }}/review">
+        <span class="fact-name">{% if totals.review %}Matched by name only, confirm each{% else %}Matched by name only, nothing to confirm{% endif %}</span>
+        <span class="fact-value">{{ totals.review }}</span></a></li>
+    </ul>
   </section>
 
-  <div class="board enter">
-    <section class="panel strips">
+  <div class="board">
+    <section class="sheet strips">
       <div class="section-head">
         <h2>Channels</h2>
-        <span class="mono muted">one bar per group of products, in article order</span>
+        <span class="muted">a bar per group of products, in article order</span>
       </div>
       {% for strip in strips %}
       {% set s = strip.summary %}
-      <a class="strip-block" href="{{ link(channel=strip.channel, status='problems') }}">
+      <a class="strip-block" href="{{ link(channel=strip.channel, status='problems') }}#lines">
         <div class="strip-head">
           <span class="strip-name">{{ channel_label[strip.channel] }}</span>
-          <span class="muted">vs {{ s.warehouses|join(', ') }}</span>
-          <span class="strip-net mono {% if s.net_amount|float < 0 %}ink-short{% elif s.net_amount|float > 0 %}ink-over{% endif %}">{{ s.net_amount|money }}</span>
+          <span class="strip-wh">against {{ s.warehouses|join(', ') }}</span>
+          <span class="strip-net {% if s.net_amount|float < 0 %}ink-short{% elif s.net_amount|float > 0 %}ink-over{% endif %}">{{ s.net_amount|money }}</span>
         </div>
         {{ strip.svg }}
-        <div class="legend mono">
+        <div class="counts">
           {% for key in ['match', 'shortage', 'surplus', 'missing_in_channel', 'not_in_onec', 'review'] %}
           {% if s.counts[key] %}<span><i class="dot s-{{ key }}"></i>{{ s.counts[key] }} {{ status_label[key]|lower }}</span>{% endif %}
           {% endfor %}
@@ -70,24 +64,26 @@
       {% endfor %}
     </section>
 
-    <section class="panel tags">
-      <div class="section-head"><h2>Largest shortages</h2></div>
+    <section class="tags">
+      <div class="floor-head labels-head"><h2>Largest shortages</h2></div>
       {% if losses %}
       <ol class="taglist">
         {% for ln in losses %}
-        <li class="shelftag">
-          {% if ln.barcode %}{{ ean13_svg(ln.barcode, 34) }}{% endif %}
-          <div class="shelftag-text">
-            <div class="shelftag-top">
-              <span class="shelftag-name">{{ ln.name }}</span>
-              <span class="shelftag-amount mono ink-short">{{ ln.amount|money }}</span>
+        <li>
+          <div class="label">
+            {% if ln.barcode %}{{ ean13_svg(ln.barcode, 34) }}{% endif %}
+            <div class="label-text">
+              <div class="label-top">
+                <span class="label-name">{{ ln.name }}</span>
+                <span class="label-amount">{{ ln.amount|money }}</span>
+              </div>
+              <div class="label-facts">
+                <span>{{ ln.sku or ln.barcode }}</span>
+                <span>{{ channel_label[ln.channel] }}</span>
+                <span>{{ ln.onec_qty|qty }} in 1C, {{ ln.channel_qty|qty }} found</span>
+              </div>
+              <svg class="share" viewBox="0 0 100 3" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ ((ln.amount|float|abs) / (worst|float) * 100)|round(1) }}" height="3"/></svg>
             </div>
-            <div class="shelftag-facts mono">
-              <span>{{ ln.sku or ln.barcode }}</span>
-              <span>{{ channel_label[ln.channel] }}</span>
-              <span>{{ ln.onec_qty|qty }} → {{ ln.channel_qty|qty }} pcs</span>
-            </div>
-            <svg class="share" viewBox="0 0 100 2" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ ((ln.amount|float|abs) / (worst|float) * 100)|round(1) }}" height="2"/></svg>
           </div>
         </li>
         {% endfor %}
@@ -99,7 +95,7 @@
   </div>
 
   {% if result.warnings %}
-  <details class="warnings panel">
+  <details class="warnings sheet">
     <summary>
       <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       {{ result.warnings|length }} note{{ '' if result.warnings|length == 1 else 's' }} about the files
@@ -108,7 +104,7 @@
   </details>
   {% endif %}
 
-  <section class="panel lines" id="lines">
+  <section class="sheet lines" id="lines">
     <form class="toolbar" method="get" action="/runs/{{ run.id }}#lines">
       <div class="segmented" role="group" aria-label="Channel">
         <a href="{{ link(channel='', status=status) }}#lines" {% if not channel %}aria-current="true"{% endif %}>All</a>
@@ -119,13 +115,13 @@
       <div class="filters">
         {% set problem_total = namespace(n=0) %}
         {% for p in problems %}{% set problem_total.n = problem_total.n + status_counts.get(p, 0) %}{% endfor %}
-        <a class="chip" href="{{ link(channel=channel, status='problems', q=q) }}#lines" {% if status == 'problems' %}aria-current="true"{% endif %}>Problems <span class="mono">{{ problem_total.n }}</span></a>
+        <a class="chip" href="{{ link(channel=channel, status='problems', q=q) }}#lines" {% if status == 'problems' %}aria-current="true"{% endif %}>Problems <span>{{ problem_total.n }}</span></a>
         {% for key in ['shortage', 'surplus', 'missing_in_channel', 'not_in_onec', 'review', 'match'] %}
         {% if status_counts.get(key) %}
-        <a class="chip" href="{{ link(channel=channel, status=key, q=q) }}#lines" {% if status == key %}aria-current="true"{% endif %}><i class="dot s-{{ key }}"></i>{{ status_label[key] }} <span class="mono">{{ status_counts[key] }}</span></a>
+        <a class="chip" href="{{ link(channel=channel, status=key, q=q) }}#lines" {% if status == key %}aria-current="true"{% endif %}><i class="dot s-{{ key }}"></i>{{ status_label[key] }} <span>{{ status_counts[key] }}</span></a>
         {% endif %}
         {% endfor %}
-        <a class="chip" href="{{ link(channel=channel, status='all', q=q) }}#lines" {% if status == 'all' %}aria-current="true"{% endif %}>All</a>
+        <a class="chip" href="{{ link(channel=channel, status='all', q=q) }}#lines" {% if status == 'all' %}aria-current="true"{% endif %}>Everything</a>
       </div>
       <input type="hidden" name="channel" value="{{ channel }}">
       <input type="hidden" name="status" value="{{ status }}">
@@ -146,30 +142,30 @@
         </thead>
         <tbody>
           {% for ln in lines %}
-          <tr>
-            <td><span class="status"><i class="dot s-{{ ln.status }}"></i>{{ status_label[ln.status] }}</span></td>
-            <td class="mono">{{ ln.sku or ln.channel_sku or '—' }}</td>
+          <tr class="row-{{ ln.status }}">
+            <td><span class="status">{{ status_label[ln.status] }}</span></td>
+            <td class="code">{{ ln.sku or ln.channel_sku or '—' }}</td>
             <td class="product"><span>{{ ln.name or ln.channel_name }}</span>
-              {% if ln.status == 'review' %}<span class="sub">{{ channel_label[ln.channel] }}: {{ ln.channel_name }}</span>{% endif %}</td>
+              {% if ln.status == 'review' %}<span class="sub">{{ channel_label[ln.channel] }} calls it: {{ ln.channel_name }}</span>{% endif %}</td>
             <td>{{ channel_label[ln.channel] }}</td>
-            <td class="num mono">{{ ln.onec_qty|qty }}</td>
-            <td class="num mono">{{ ln.channel_qty|qty }}</td>
-            <td class="num mono {% if ln.diff|float < 0 %}ink-short{% elif ln.diff|float > 0 %}ink-over{% endif %}">{{ ln.diff|signed }}</td>
-            <td class="num mono">{% if ln.amount is not none %}{{ ln.amount|money }}{% else %}<span class="muted">—</span>{% endif %}</td>
-            <td class="mono muted">{% if ln.method == 'none' %}—{% else %}{{ ln.method }}{% if ln.method == 'name' %} {{ '%.2f'|format(ln.score) }}{% endif %}{% endif %}</td>
+            <td class="num">{{ ln.onec_qty|qty }}</td>
+            <td class="num">{{ ln.channel_qty|qty }}</td>
+            <td class="num {% if ln.diff|float < 0 %}ink-short{% elif ln.diff|float > 0 %}ink-over{% endif %}">{{ ln.diff|signed }}</td>
+            <td class="num">{% if ln.amount is not none %}{{ ln.amount|money }}{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="code">{% if ln.method == 'none' %}—{% else %}{{ ln.method }}{% if ln.method == 'name' %} {{ '%.2f'|format(ln.score) }}{% endif %}{% endif %}</td>
           </tr>
           {% else %}
-          <tr><td colspan="9" class="empty-row">Nothing here with these filters</td></tr>
+          <tr><td colspan="9" class="empty-row">Nothing here with these filters.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    <footer class="pager mono">
+    <footer class="pager">
       <span>{{ total_lines }} line{{ '' if total_lines == 1 else 's' }}</span>
       {% if pages > 1 %}
       <span class="pager-links">
         {% if page > 1 %}<a href="{{ link(channel=channel, status=status, q=q, page=page-1) }}#lines">Previous</a>{% endif %}
-        <span>{{ page }} / {{ pages }}</span>
+        <span>Page {{ page }} of {{ pages }}</span>
         {% if page < pages %}<a href="{{ link(channel=channel, status=status, q=q, page=page+1) }}#lines">Next</a>{% endif %}
       </span>
       {% endif %}

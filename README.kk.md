@@ -6,7 +6,7 @@
 1С есебіндегі, маркетплейс жүктемелеріндегі және сөрені қайта санаудағы әр тауарды бір-біріне сәйкестендіреді де, қай жерде жетіспеушілік, қай жерде артық екенін және 1С мүлде білмейтін тауарларды рубльмен көрсетеді.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.3-15171C)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,16 @@
 ## Не жаңа
 
 <details open>
+<summary><b>v1.3</b>: жаңа келбет</summary>
+
+- Бос ақ беттің орнына графит үстел, ақ парақтар және бір маржан түсті акцент
+- Тақырыптар мен үлкен сомаларға Unbounded, интерфейске Golos Text (екеуінде де толыққанды кирилл, қаріптерді панельдің өзі береді)
+- Салыстыру бұрыштық белгілердегі үлкен жетіспеушілік сомасымен ашылады, ең үлкен жетіспеушіліктер термобелгі түрінде, кесте жолдарының мәртебесі түсті жиекпен көрсетіледі
+- Басты беттегі әр салыстырудың өз мәртебе жолағы бар
+
+</details>
+
+<details>
 <summary><b>v1.2</b>: қолсыз салыстыру, трендтер, Telegram, Docker</summary>
 
 - `stockmatch sync`: бір команда 1С (OData), Ozon (Seller API) және Wildberries (статистика API) деректерін алып, салыстырып, есеп жазады. Түнгі іске қосуға арналған

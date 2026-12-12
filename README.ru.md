@@ -6,7 +6,7 @@
 Сопоставляет каждый товар в отчёте 1С, выгрузках маркетплейсов и пересчёте полки и показывает в рублях, где недостача, где излишек и какого товара 1С вообще не знает.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.3-15171C)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,16 @@
 ## Что нового
 
 <details open>
+<summary><b>v1.3</b>: новый облик</summary>
+
+- Графитовый стол, белые листы и один коралловый акцент вместо пустой белой страницы
+- Unbounded для заголовков и крупных сумм, Golos Text для интерфейса (оба с нормальной кириллицей, шрифты отдаёт сама панель)
+- Прогон открывается крупной суммой недостачи в угловой разметке, самые большие недостачи лежат термоэтикетками, у строк таблицы статус показан цветной кромкой
+- У каждого прогона на главной своя полоса статусов
+
+</details>
+
+<details>
 <summary><b>v1.2</b>: сверка без рук, тренды, Telegram, Docker</summary>
 
 - `stockmatch sync`: одна команда забирает 1С (OData), Ozon (Seller API) и Wildberries (API статистики), сверяет и пишет отчёт. Для ночного запуска

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/fonts.css?v={{ version }}">
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
   <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#15171c">
 </head>
 <body>
   <header class="topbar">
@@ -19,7 +20,7 @@
       <a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Runs</a>
     </nav>
     {% endif %}
-    <span class="topmeta mono">v{{ version }}</span>
+    <span class="topmeta">v{{ version }}</span>
     {% if request.state.auth_enabled and request.state.authed %}
     <form class="logout" method="post" action="/logout">
       <input type="hidden" name="csrf_token" value="{{ request.state.csrf }}">

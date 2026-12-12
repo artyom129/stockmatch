@@ -6,7 +6,7 @@
 It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.2-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.3-15171C)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,16 @@ It matches every product across the 1C report, the marketplace exports and a she
 ## What's new
 
 <details open>
+<summary><b>v1.3</b>: new look</summary>
+
+- Graphite desk with white paper sheets and one coral signal instead of a plain white page
+- Unbounded for headlines and the big figures, Golos Text for the interface (both with proper Cyrillic, served by the panel itself)
+- The run opens with the shortage in large type inside corner marks, the largest shortages lie as thermal shelf labels, table rows carry their status as a coloured edge
+- Every recent run on the home page shows its own status strip
+
+</details>
+
+<details>
 <summary><b>v1.2</b>: hands-off sync, trends, Telegram, Docker</summary>
 
 - `stockmatch sync`: one command pulls 1C (OData), Ozon (Seller API) and Wildberries (statistics API), reconciles and writes the report. For a nightly job

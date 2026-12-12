@@ -1,36 +1,34 @@
 {% extends "base.html" %}
-{% block title %}Review · run #{{ run.id }} · stockmatch{% endblock %}
+{% block title %}Review run #{{ run.id }}, stockmatch{% endblock %}
 {% block content %}
 <div class="review">
-  <header class="run-head enter">
-    <div>
-      <a class="back" href="/runs/{{ run.id }}">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>Run #{{ run.id }}
-      </a>
-      <h1>Matched by name only</h1>
-      <p class="lede">These channel rows have an article and barcode that 1C does not know, but the name is close to a 1C product. A confirmed match is remembered and used in every later run. A rejected one is never suggested again.</p>
-    </div>
+  <header class="review-head settle">
+    <a class="back" href="/runs/{{ run.id }}">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>Run #{{ run.id }}
+    </a>
+    <h1>Same product or not?</h1>
+    <p class="lede">These channel rows carry an article and barcode that 1C does not know, but the name is close to a 1C product. A confirmed pair is remembered for every later run, and a rejected one is never suggested again.</p>
   </header>
 
   {% if items %}
-  <ol class="pairs enter">
+  <ol class="pairs settle-2">
     {% for ln in items %}
     <li class="pair">
       <div class="pair-side">
-        <span class="pair-label">{{ channel_label[ln.channel] }} file</span>
+        <span class="pair-label">In the {{ channel_label[ln.channel] }} file</span>
         <span class="pair-name">{{ ln.channel_name }}</span>
-        <span class="mono muted">{{ ln.channel_sku }} · line {{ ln.source_lines|join(', ') }}</span>
-        <span class="pair-qty mono">{{ ln.channel_qty|qty }} pcs</span>
+        <span class="pair-meta">{{ ln.channel_sku }}, line {{ ln.source_lines|join(', ') }}</span>
+        <span class="pair-qty">{{ ln.channel_qty|qty }} pcs</span>
       </div>
-      <div class="pair-link" aria-label="name similarity">
-        <span class="mono">{{ '%.2f'|format(ln.score) }}</span>
+      <div class="pair-link" aria-label="name similarity {{ '%.2f'|format(ln.score) }}">
+        <span class="pair-score">{{ (ln.score * 100)|round|int }}%</span>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
       </div>
       <div class="pair-side pair-onec">
-        <span class="pair-label">1C product</span>
+        <span class="pair-label">In 1C</span>
         <span class="pair-name">{{ ln.name }}</span>
-        <span class="mono muted">{{ ln.sku }}{% if ln.barcode %} · {{ ln.barcode }}{% endif %}</span>
-        <span class="pair-qty mono">{{ ln.onec_qty|qty }} pcs in {{ ln.onec_warehouse }}</span>
+        <span class="pair-meta">{{ ln.sku }}{% if ln.barcode %}, {{ ln.barcode }}{% endif %}</span>
+        <span class="pair-qty">{{ ln.onec_qty|qty }} pcs in {{ ln.onec_warehouse }}</span>
         {% if ln.barcode %}{{ ean13_svg(ln.barcode, 32) }}{% endif %}
       </div>
       <form class="pair-actions" method="post" action="/runs/{{ run.id }}/review">
@@ -45,7 +43,7 @@
     {% endfor %}
   </ol>
   {% else %}
-  <p class="empty panel">Every row in this run is matched by article or barcode. Nothing to confirm.</p>
+  <div class="sheet settle-2"><p class="empty">Every row of this run is matched by article or barcode. Nothing to confirm.</p></div>
   {% endif %}
 </div>
 {% endblock %}

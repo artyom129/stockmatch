@@ -1,6 +1,6 @@
 // File slots show the chosen file name; the form says it is working while files upload.
-document.querySelectorAll(".slot input[type=file]").forEach((input) => {
-  const slot = input.closest(".slot");
+document.querySelectorAll(".bay input[type=file]").forEach((input) => {
+  const slot = input.closest(".bay");
   const name = slot.querySelector(".file-name");
   const update = () => {
     const file = input.files && input.files[0];
