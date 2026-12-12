@@ -11,7 +11,7 @@ Please do not open a public issue for a vulnerability. Use GitHub's private repo
 | Where | How |
 |---|---|
 | Your own computer | `stockmatch serve` listens on `127.0.0.1` only. A password is optional |
-| Office network | `stockmatch hash-password`, then `STOCKMATCH_PASSWORD_HASH=... stockmatch serve --host <ip> --allowed-host <ip>`. Without a password the panel refuses to start on a network address |
+| Office network | `stockmatch hash-password`, then `STOCKMATCH_PASSWORD_HASH=... stockmatch serve --host <ip> --allowed-host <ip> --ssl-certfile panel.crt --ssl-keyfile panel.key`. On a network address the panel refuses to start without a password, and without HTTPS unless you pass `--insecure-http` |
 | Internet | Behind an HTTPS reverse proxy (nginx, Caddy) with `--secure-cookies --forwarded-allow-ips <proxy ip>`. Set `STOCKMATCH_SECRET` (32+ characters) if sessions should survive a restart |
 
 `--keep-days N` deletes old runs and their uploaded files on start.
@@ -20,14 +20,15 @@ Please do not open a public issue for a vulnerability. Use GitHub's private repo
 
 **Access**
 - Password stored as a scrypt hash (`STOCKMATCH_PASSWORD_HASH`, or `STOCKMATCH_PASSWORD` hashed at start, or `--password-file`).
-- Session cookie signed with HMAC-SHA256, `HttpOnly`, `SameSite=Strict`, `Secure` behind HTTPS, 12 hours. The signing key includes the password hash, so changing the password logs everyone out. Logging out revokes the session on the server.
-- 5 wrong passwords from one address lock it for 15 minutes, 50 in total lock the login for everyone. Even the right password waits out the lockout.
+- Session cookie signed with HMAC-SHA256, `HttpOnly`, `SameSite=Strict`, `Secure` behind HTTPS, 12 hours. The signing key includes the password hash, so changing the password logs everyone out. Logging out revokes the session in the database, so it stays revoked after a restart.
+- 5 wrong passwords from one address lock it for 15 minutes, 50 in total lock the login for everyone. Even the right password waits out the lockout. Each attempt is booked before the password check, so parallel guesses cannot slip past the limit.
 - After login only same-site paths are followed (no open redirect).
 
 **Requests**
 - Every form carries a CSRF token compared in constant time with a `SameSite=Strict` cookie. On top of that a POST whose `Origin`, `Referer` or `Sec-Fetch-Site` points at another site is refused.
 - Host header allow-list, so DNS rebinding cannot reach a panel on `127.0.0.1`.
-- Request bodies over 201 MB are cut off before multipart parsing. Form fields are length-limited.
+- Request bodies over 201 MB are cut off before multipart parsing, and a request without a session may carry at most 16 KB. Form fields are length-limited.
+- A GET from another site's image, script or fetch (`Sec-Fetch-Site: cross-site`) is refused, so a web page cannot make the panel recompute reports. Downloads are refused cross-site even as navigation.
 - No `/docs`, no `/openapi.json`, no server or version banner.
 
 **Responses**
@@ -42,7 +43,7 @@ Please do not open a public issue for a vulnerability. Use GitHub's private repo
 - Before openpyxl opens a workbook, the zip is checked: at most 2 000 parts, 512 MB unpacked, no part that inflates more than 250 times.
 - Workbook XML is parsed through defusedxml (no entity expansion, no external entities). The package refuses to load without it.
 - Macros in `.xlsm` and external links are never loaded.
-- At most 1 000 000 rows and 500 columns per file. Quantities of `NaN`, `Infinity` or beyond 10¹² are errors, not numbers.
+- At most 1 000 000 rows, 500 columns and 8 000 000 cells per file, counted after the sheet's own size claim is ignored. Quantities of `NaN`, `Infinity` or beyond 10¹² are errors, not numbers.
 - Uploaded names are shown only after control and bidi characters are stripped. Files are stored under names stockmatch picks itself (`onec.xlsx`, `ozon.csv`), never under the uploaded name.
 - On Linux the data folder is `700` and the database `600`. SQLite runs with `secure_delete`.
 

@@ -136,6 +136,8 @@ class Matcher:
         self.products = products
         self.aliases = aliases
         self.threshold = threshold
+        self.work = 0
+        self.exhausted = False
         self.rejections = rejections or set()
         self.by_barcode: dict[str, str] = {}
         duplicates: set[str] = set()
@@ -163,6 +165,13 @@ class Matcher:
             return Match(self.by_barcode[row.barcode], "barcode")
         return None
 
+    # A trigram shared by thousands of products says nothing about which one is
+    # meant, and walking its list for every row is what makes matching quadratic.
+    STOP_GRAM = 2000
+    # Total postings that name matching may walk in one run. Real files stay far
+    # below it; a crafted pair of files would otherwise keep the CPU busy for hours.
+    WORK_BUDGET = 30_000_000
+
     def fuzzy(self, row: StockRow, taken: set[str],
               stocked: set[str] | None = None) -> Match | None:
         """Best product by name similarity, or None.
@@ -175,7 +184,14 @@ class Matcher:
             return None
         votes: dict[str, int] = defaultdict(int)
         for gram in trigrams(name_key(row.name)):
-            for key in self.index.get(gram, ()):
+            postings = self.index.get(gram, ())
+            if len(postings) > self.STOP_GRAM:
+                continue
+            self.work += len(postings)
+            if self.work > self.WORK_BUDGET:
+                self.exhausted = True
+                return None
+            for key in postings:
                 votes[key] += 1
         candidates = sorted(votes, key=lambda k: (-votes[k], k))[:40]
         ext = external_key(row.sku or row.barcode)
@@ -320,6 +336,9 @@ def reconcile(onec_rows: list[StockRow], channels: dict[Source, list[StockRow]],
 
     order = {s: i for i, s in enumerate(Status)}
     lines.sort(key=lambda ln: (ln.channel.value, order[ln.status], ln.sku or ln.name))
+    if matcher.exhausted:
+        warnings.append("Matching by name stopped early: the files are too large for it. "
+                        "Rows left over are listed as not in 1C.")
     return Result(lines=lines, warehouse_map=warehouse_map,
                   sources={Source.ONEC: len(onec_rows),
                            **{s: len(r) for s, r in channels.items()}},

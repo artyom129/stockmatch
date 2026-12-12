@@ -11,6 +11,7 @@ from test_web import COUNT, ONEC, Client, make_app
 from stockmatch.cli import security_from_args
 from stockmatch.report import _safe
 from stockmatch.tables import InputError, read_rows
+from stockmatch.web.app import create_app
 from stockmatch.web.security import (
     CSP,
     SecurityConfig,
@@ -257,7 +258,8 @@ def test_plain_text_is_left_alone():
 
 
 def serve_args(**kw):
-    base = dict(host="127.0.0.1", allowed_host=None, secure_cookies=False, password_file=None)
+    base = dict(host="127.0.0.1", allowed_host=None, secure_cookies=False, password_file=None,
+                ssl_certfile=None, ssl_keyfile=None, insecure_http=False)
     return argparse.Namespace(**{**base, **kw})
 
 
@@ -269,10 +271,20 @@ def test_network_bind_needs_a_password(monkeypatch, tmp_path):
         security_from_args(serve_args(host="192.168.1.20"))
     secret = tmp_path / "pw.txt"
     secret.write_text(PASSWORD, encoding="utf-8")
-    config = security_from_args(serve_args(host="192.168.1.20", password_file=str(secret)))
+    # A password alone is not enough on the network: it would cross the LAN readable.
+    with pytest.raises(InputError, match="plain http"):
+        security_from_args(serve_args(host="192.168.1.20", password_file=str(secret)))
+    config = security_from_args(serve_args(host="192.168.1.20", password_file=str(secret),
+                                           secure_cookies=True))
     assert config.auth_enabled and "192.168.1.20" in config.allowed_hosts
+    tls = security_from_args(serve_args(host="192.168.1.20", password_file=str(secret),
+                                        ssl_certfile=str(secret), ssl_keyfile=str(secret)))
+    assert tls.secure_cookies
+    assert security_from_args(serve_args(host="192.168.1.20", password_file=str(secret),
+                                         insecure_http=True)).auth_enabled
     with pytest.raises(InputError, match="allowed-host"):
-        security_from_args(serve_args(host="0.0.0.0", password_file=str(secret)))
+        security_from_args(serve_args(host="0.0.0.0", password_file=str(secret),
+                                      secure_cookies=True))
     monkeypatch.setenv("STOCKMATCH_SECRET", "short")
     with pytest.raises(InputError, match="32"):
         security_from_args(serve_args())
@@ -395,3 +407,150 @@ def test_odata_rejects_overflowing_numbers_and_nested_json():
     client._opener.open = lambda *a, **k: Answer()
     with pytest.raises(InputError, match="not JSON"):
         client.get("Catalog_X")
+
+
+# --- findings of the security-audit skill run (12.12.2026) -------------------------
+
+
+def test_lying_xlsx_dimension_is_not_padded():
+    """F-7eaa7f81a6: 5 KB file claiming A1:XFD1048576 with a cell near row 1 000 000."""
+    import time
+
+    parts = real_workbook()
+    sheet = (b'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.'
+             b'openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:XFD1048576"/>'
+             b'<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="999999">'
+             b'<c r="A999999"><v>1</v></c></row></sheetData></worksheet>')
+    parts["xl/worksheets/sheet1.xml"] = sheet
+    started = time.perf_counter()
+    with pytest.raises(InputError, match="cells"):
+        read_rows("pad.xlsx", zip_bytes(parts))
+    assert time.perf_counter() - started < 5  # was about 56 s before the fix
+
+
+def test_cell_budget(monkeypatch):
+    import stockmatch.tables as tables
+
+    monkeypatch.setattr(tables, "MAX_CELLS", 100)
+    with pytest.raises(InputError, match="more than 100 cells"):
+        read_rows("wide.csv", ((";" * 20 + "\n") * 10).encode())
+
+
+def test_fuzzy_matching_has_a_work_budget(monkeypatch):
+    """F-ae5e779adb: shared trigrams times unmatched rows must not run for hours."""
+    from conftest import onec, row
+
+    from stockmatch.models import Source
+    from stockmatch.reconcile import Matcher, reconcile
+
+    monkeypatch.setattr(Matcher, "WORK_BUDGET", 5_000)
+    products = [onec(f"P{i}", 1, name=f"Кружка керамическая белая {i}") for i in range(300)]
+    channel = [row(Source.COUNT, f"X{i}", 1, name=f"Кружка керамическая белая {i}x")
+               for i in range(300)]
+    result = reconcile(products, {Source.COUNT: channel})
+    assert any("stopped early" in w for w in result.warnings)
+
+
+def test_long_names_are_cut_for_matching():
+    from stockmatch.normalize import name_similarity, trigrams
+
+    assert len(trigrams("я" * 100_000)) < 10
+    assert name_similarity("Кружка" + "я" * 50_000, "Кружка" + "я" * 50_000) == 1.0
+
+
+def test_warehouse_names_in_summary_are_escaped(tmp_path):
+    """F-6b9af0eab3."""
+    from openpyxl import load_workbook
+
+    from stockmatch import run_files
+    from stockmatch.report import write_excel
+
+    onec = tmp_path / "1c.csv"
+    onec.write_bytes("Номенклатура;Артикул;Склад;Количество\n"
+                     "Кружка;K1;=HYPERLINK(1) Ozon;5\n".encode())
+    ozon = tmp_path / "o.csv"
+    ozon.write_bytes("Артикул;Название товара;Доступно к продаже\nK1;Кружка;5\n".encode())
+    buffer = io.BytesIO()
+    write_excel(run_files(onec, ozon=ozon), buffer)
+    book = load_workbook(io.BytesIO(buffer.getvalue()))
+    texts = [c.value for sheet in book for r in sheet.iter_rows() for c in r
+             if isinstance(c.value, str)]
+    assert not any(t.startswith("=") for t in texts)
+
+
+def test_fetch_1c_barcode_keeps_digits_only(tmp_path):
+    """F-e4ef274876."""
+    from stockmatch.onec_odata import write_stock_csv
+
+    path = write_stock_csv([{"sku": "K1", "barcode": "=cmd|' /c calc'!A1", "name": "n",
+                             "warehouse": "w", "qty": "1", "unit": "", "cost": ""}],
+                           tmp_path / "s.csv")
+    assert "'=cmd" in path.read_text(encoding="utf-8-sig")
+
+
+def test_login_limit_holds_under_parallel_requests(tmp_path):
+    """F-5ba3cc75b0: a burst of parallel guesses gets no more than the limit."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with Client(make_app(tmp_path, password_hash=hash_password(PASSWORD))) as c:
+        c.get("/health")
+        token = c.cookies.get("sm_csrf")
+
+        def guess(i):
+            return c.post("/login", data={"password": f"guess{i}", "csrf_token": token},
+                          follow_redirects=False).status_code
+
+        with ThreadPoolExecutor(20) as pool:
+            codes = list(pool.map(guess, range(20)))
+    assert codes.count(401) == 5 and codes.count(429) == 15
+
+
+def test_right_password_does_not_use_up_the_budget(locked):
+    for _ in range(3):
+        assert login(locked).status_code == 303
+    for _ in range(4):
+        login(locked, "nope")
+    assert login(locked).status_code == 303
+
+
+def test_login_body_is_small_before_a_session(locked):
+    """F-2259243e49: strangers cannot make the panel parse megabytes."""
+    locked.get("/health")
+    big = locked.post("/login", data={"password": "x" * 100_000})
+    assert big.status_code == 413
+
+
+def test_logout_survives_a_restart(tmp_path):
+    """F-51b28ab672: with a stable secret, a logged-out cookie stays dead after restart."""
+    secret = b"s" * 32
+    stored = hash_password(PASSWORD)
+    db = str(tmp_path / "db.sqlite")
+    app = create_app(tmp_path, db, SecurityConfig(allowed_hosts=["testserver"],
+                                                  password_hash=stored, secret=secret))
+    with Client(app) as first:
+        login(first)
+        session = first.cookies.get("sm_session")
+        first.post("/logout")
+    app.state.store.close()
+    again = create_app(tmp_path, db, SecurityConfig(allowed_hosts=["testserver"],
+                                                    password_hash=stored, secret=secret))
+    with Client(again) as second:
+        second.cookies.set("sm_session", session)
+        assert second.get("/runs/1/result.json").status_code == 401
+
+
+@pytest.mark.parametrize("headers, expected", [
+    ({"sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors"}, 403),
+    ({"sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate"}, 200),
+    ({"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors"}, 200),
+])
+def test_cross_site_subresource_gets_are_refused(client, headers, expected):
+    """X-bbccacd461: another site's <img> cannot make the panel recompute reports."""
+    assert client.get("/", headers=headers).status_code == expected
+
+
+def test_cross_site_download_is_refused_even_as_navigation(client):
+    url = client.post("/demo", follow_redirects=False).headers["location"]
+    response = client.get(url + "/report.xlsx", headers={"sec-fetch-site": "cross-site",
+                                                         "sec-fetch-mode": "navigate"})
+    assert response.status_code == 403

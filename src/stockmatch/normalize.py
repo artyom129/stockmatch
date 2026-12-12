@@ -138,8 +138,11 @@ def name_key(value) -> str:
     return re.sub(r"[^\w]+", " ", text).strip()
 
 
+NAME_LIMIT = 200  # characters of a name that matching looks at
+
+
 def trigrams(text: str) -> set[str]:
-    padded = f"  {text} "
+    padded = f"  {text[:NAME_LIMIT]} "
     return {padded[i:i + 3] for i in range(len(padded) - 2)}
 
 
@@ -159,6 +162,7 @@ def name_similarity(a: str, b: str) -> float:
     Names that differ in a size or a number ("350 мл" vs "450 мл", "L" vs "XL")
     are usually different variants of one product, so the score is cut by 30%.
     """
+    a, b = a[:NAME_LIMIT], b[:NAME_LIMIT]
     ta, tb = trigrams(name_key(a)), trigrams(name_key(b))
     if not ta or not tb:
         return 0.0

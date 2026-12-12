@@ -102,7 +102,7 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
                security: SecurityConfig | None = None) -> FastAPI:
     store = Store(Path(data_dir), db_path)
     security = security or SecurityConfig()
-    sessions = Sessions(security)
+    sessions = Sessions(security, store)
     limiter = LoginLimiter(security)
     app = FastAPI(title="stockmatch", version=__version__, docs_url=None, redoc_url=None,
                   openapi_url=None)
@@ -160,16 +160,15 @@ def create_app(data_dir: Path | str = "stockmatch_data", db_path: str | None = N
         if not security.auth_enabled:
             return RedirectResponse(target, status_code=303)
         address = request.client.host if request.client else "?"
-        wait = limiter.retry_after(address)
+        wait, ticket = limiter.begin(address)
         if wait:
             response = render(request, "login.html", 429, next=target,
                               error=f"Too many attempts. Try again in {wait // 60 + 1} min.")
             response.headers["Retry-After"] = str(wait)
             return response
         if len(password) > 1024 or not verify_password(password, security.password_hash):
-            limiter.fail(address)
             return render(request, "login.html", 401, next=target, error="Wrong password")
-        limiter.succeed(address)
+        limiter.succeed(address, ticket)
         response = RedirectResponse(target, status_code=303)
         response.raw_headers.append((b"set-cookie", cookie_header(
             SESSION_COOKIE, sessions.issue(), security,

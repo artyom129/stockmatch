@@ -6,7 +6,7 @@
 It matches every product across the 1C report, the marketplace exports and a shelf count, then tells you what is short, what is over and what nobody has heard of, in rubles.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1.1-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.1.2-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,19 @@ It matches every product across the 1C report, the marketplace exports and a she
 ## What's new
 
 <details open>
+<summary><b>v1.1.2</b>: fixes from the Cloudflare security-audit skill</summary>
+
+- A 5 KB .xlsx that claims a sheet of A1:XFD1048576 kept the server busy for about a minute and took gigabytes of memory. Now it is refused in 0.1 s
+- Name matching has a work budget and ignores trigrams that thousands of products share, so a crafted pair of files cannot run it for hours
+- On a network address the panel needs HTTPS (`--ssl-certfile` or a proxy with `--secure-cookies`) or an explicit `--insecure-http`
+- Parallel login guesses cannot slip past the limit, and a request without a session may carry at most 16 KB
+- Logout is stored in the database and survives a restart
+- Another site cannot make the panel recompute reports through an image or fetch
+- Warehouse names in the summary sheet and barcodes from 1C are escaped against formulas
+
+</details>
+
+<details>
 <summary><b>v1.1.1</b>: fixes from an attack run</summary>
 
 - A barcode like `1E+100000000` in a file froze the process while it built a 100-million-digit number. Now such exponents are junk, not codes
@@ -148,10 +161,11 @@ For the office network, set a password first. The panel will not start on a netw
 ```bash
 stockmatch hash-password                       # prints scrypt$...
 export STOCKMATCH_PASSWORD_HASH='scrypt$...'
-stockmatch serve --host 192.168.1.20 --allowed-host 192.168.1.20 --keep-days 30
+stockmatch serve --host 192.168.1.20 --allowed-host 192.168.1.20 --keep-days 30 \
+    --ssl-certfile panel.crt --ssl-keyfile panel.key
 ```
 
-Behind an HTTPS reverse proxy add `--secure-cookies --forwarded-allow-ips 127.0.0.1`. More in [SECURITY.md](SECURITY.md).
+Behind an HTTPS reverse proxy use `--secure-cookies --forwarded-allow-ips 127.0.0.1` instead of the certificate. Plain http on a network address needs `--insecure-http`, because the password would cross the network readable. More in [SECURITY.md](SECURITY.md).
 
 ### Options
 
@@ -213,7 +227,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-178 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
+192 tests cover number and barcode parsing, every reader, warehouse choice, each matching rule, one-to-one name matches, tolerances, reports and the 1C correction file, the CLI and its exit codes, every page and action of the panel, the demo with its known answer, the OData client against a fake 1C, and an attack test for every security measure (forged forms, foreign Origin and Host, zip bomb, billion laughs, XXE, formula injection, login lockout). GitHub Actions runs them on Linux and Windows with Python 3.11, 3.12 and 3.13, plus `pip-audit`.
 
 ## Project structure
 

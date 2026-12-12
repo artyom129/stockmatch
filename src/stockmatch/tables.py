@@ -16,6 +16,7 @@ from .normalize import clean_text
 HEADER_SCAN_ROWS = 40
 MAX_ROWS = 1_000_000
 MAX_COLUMNS = 500
+MAX_CELLS = 8_000_000
 # Limits for what an .xlsx may unpack to: real stock reports are far below them,
 # a zip bomb is far above.
 MAX_UNPACKED = 512 * 1024 * 1024
@@ -77,12 +78,14 @@ def _check_zip(data: bytes, name: str) -> None:
 
 def _limited(rows: Iterable, name: str) -> list[list]:
     result = []
+    cells = 0
     for row in rows:
         if len(result) >= MAX_ROWS:
             raise InputError(f"{name}: more than {MAX_ROWS:,} rows".replace(",", " "))
-        row = list(row)
-        if len(row) > MAX_COLUMNS:
-            row = row[:MAX_COLUMNS]
+        row = list(row[:MAX_COLUMNS])
+        cells += len(row)  # padding counts too: it is what costs memory and time
+        if cells > MAX_CELLS:
+            raise InputError(f"{name}: more than {MAX_CELLS:,} cells".replace(",", " "))
         result.append(row)
     return result
 
@@ -109,7 +112,11 @@ def read_rows(path: Path | str, data: bytes | None = None) -> list[list]:
         try:
             # Reports usually sit on the first non-empty sheet.
             for sheet in workbook.worksheets:
-                rows = _limited(sheet.iter_rows(values_only=True), path.name)
+                # The <dimension> tag is written by whoever made the file. Ignore it, or a
+                # 5 KB file that claims A1:XFD1048576 is padded into billions of empty cells.
+                sheet.reset_dimensions()
+                rows = _limited(sheet.iter_rows(values_only=True, max_col=MAX_COLUMNS),
+                                path.name)
                 if any(any(cell not in (None, "") for cell in row) for row in rows):
                     return rows
         except InputError:

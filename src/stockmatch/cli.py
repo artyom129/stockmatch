@@ -172,7 +172,14 @@ def security_from_args(args):
     if args.password_file:
         secret = _read_secret_file(args.password_file)
         config.password_hash = secret if secret.startswith("scrypt$") else hash_password(secret)
+    if args.ssl_certfile:
+        config.secure_cookies = True
     if not is_loopback(args.host):
+        if not (config.secure_cookies or args.insecure_http):
+            raise InputError(
+                f"--host {args.host} over plain http sends the panel password and session "
+                "readable to anyone on the network. Use --ssl-certfile/--ssl-keyfile, or an "
+                "HTTPS proxy with --secure-cookies, or accept the risk with --insecure-http.")
         if not config.auth_enabled:
             raise InputError(
                 f"--host {args.host} makes the panel reachable from the network. "
@@ -182,6 +189,12 @@ def security_from_args(args):
             raise InputError("--host 0.0.0.0 needs --allowed-host with the name or address "
                              "people will open, e.g. --allowed-host 192.168.1.20")
     return config
+
+
+def is_loopback_host(host: str) -> bool:
+    from .web.security import is_loopback
+
+    return is_loopback(host)
 
 
 def cmd_serve(args) -> int:
@@ -195,12 +208,16 @@ def cmd_serve(args) -> int:
         removed = app.state.store.purge(args.keep_days)
         if removed:
             print(f"removed {removed} run(s) older than {args.keep_days} days")
-    scheme = "https" if args.secure_cookies else "http"
+    scheme = "https" if security.secure_cookies else "http"
+    if args.insecure_http and not is_loopback_host(args.host):
+        print("warning: plain http on a network address, the password is not encrypted")
     print(f"stockmatch panel on {scheme}://{args.host}:{args.port}"
           + (" (password required)" if security.auth_enabled else ""))
+    tls = {"ssl_certfile": args.ssl_certfile, "ssl_keyfile": args.ssl_keyfile} \
+        if args.ssl_certfile else {}
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning",
                 server_header=False, forwarded_allow_ips=args.forwarded_allow_ips,
-                proxy_headers=bool(args.forwarded_allow_ips))
+                proxy_headers=bool(args.forwarded_allow_ips), **tls)
     return EXIT_OK
 
 
@@ -308,7 +325,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--allowed-host", action="append", metavar="HOST",
                        help="extra Host name the panel answers to (repeatable)")
     serve.add_argument("--secure-cookies", action="store_true",
-                       help="behind HTTPS: Secure cookies and HSTS")
+                       help="behind an HTTPS proxy: Secure cookies and HSTS")
+    serve.add_argument("--ssl-certfile", help="serve HTTPS directly with this certificate")
+    serve.add_argument("--ssl-keyfile", help="private key for --ssl-certfile")
+    serve.add_argument("--insecure-http", action="store_true",
+                       help="allow plain http on a network address (password not encrypted)")
     serve.add_argument("--forwarded-allow-ips", default=None, metavar="IPS",
                        help="reverse proxy address(es) whose X-Forwarded-* headers to trust")
     serve.add_argument("--keep-days", type=int, default=0, metavar="N",

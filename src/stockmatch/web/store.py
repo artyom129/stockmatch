@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS aliases (
     created_at TEXT NOT NULL,
     PRIMARY KEY (source, ext_key)
 );
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+    nonce TEXT PRIMARY KEY,
+    revoked_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS rejections (
     source TEXT NOT NULL,
     ext_key TEXT NOT NULL,
@@ -219,6 +223,21 @@ class Store:
                 "INSERT OR IGNORE INTO rejections VALUES (?, ?, ?, ?)",
                 (source, ext_key, product_key, _now()))
             self._db.commit()
+
+    # --- sessions -----------------------------------------------------------
+
+    def revoke_session(self, nonce: str, when: float) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO revoked_sessions VALUES (?, ?)",
+                             (nonce[:64], when))
+            self._db.commit()
+
+    def revoked_sessions(self, since: float) -> dict[str, float]:
+        with self._lock:
+            self._db.execute("DELETE FROM revoked_sessions WHERE revoked_at < ?", (since,))
+            self._db.commit()
+        return {r["nonce"]: r["revoked_at"]
+                for r in self._query("SELECT nonce, revoked_at FROM revoked_sessions")}
 
     def counts(self) -> dict[str, int]:
         return {

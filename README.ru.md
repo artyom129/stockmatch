@@ -6,7 +6,7 @@
 Сопоставляет каждый товар в отчёте 1С, выгрузках маркетплейсов и пересчёте полки и показывает в рублях, где недостача, где излишек и какого товара 1С вообще не знает.
 
 [![tests](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml/badge.svg)](https://github.com/artyom129/stockmatch/actions/workflows/tests.yml)
-![version](https://img.shields.io/badge/version-v1.1.1-1F2A2E)
+![version](https://img.shields.io/badge/version-v1.1.2-1F2A2E)
 ![python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-panel-009688?logo=fastapi&logoColor=white)
 ![1C](https://img.shields.io/badge/1C-8.3-F2C200)
@@ -21,6 +21,19 @@
 ## Что нового
 
 <details open>
+<summary><b>v1.1.2</b>: исправления по аудиту скиллом security-audit от Cloudflare</summary>
+
+- Файл .xlsx на 5 КБ, который объявляет лист A1:XFD1048576, держал сервер около минуты и съедал гигабайты памяти. Теперь он отклоняется за 0,1 с
+- У сопоставления по названиям есть бюджет работы, а триграммы, общие для тысяч товаров, не учитываются, поэтому подобранная пара файлов не загрузит его на часы
+- На сетевом адресе панель требует HTTPS (`--ssl-certfile` или прокси с `--secure-cookies`) либо явный `--insecure-http`
+- Параллельные попытки подбора пароля не проскакивают мимо лимита, а запрос без сессии может весить не больше 16 КБ
+- Выход из сессии хранится в базе и переживает перезапуск
+- Чужой сайт не может заставить панель пересчитывать отчёты через картинку или fetch
+- Названия складов в сводке и штрихкоды из 1С экранируются от формул
+
+</details>
+
+<details>
 <summary><b>v1.1.1</b>: исправления после атаки на панель</summary>
 
 - Штрихкод вида `1E+100000000` в файле вешал процесс: строилось число из 100 миллионов цифр. Теперь такой показатель степени считается мусором, а не кодом
@@ -148,10 +161,11 @@ stockmatch serve            # http://127.0.0.1:8000, кнопка «Try demo dat
 ```bash
 stockmatch hash-password                       # выведет scrypt$...
 export STOCKMATCH_PASSWORD_HASH='scrypt$...'
-stockmatch serve --host 192.168.1.20 --allowed-host 192.168.1.20 --keep-days 30
+stockmatch serve --host 192.168.1.20 --allowed-host 192.168.1.20 --keep-days 30 \
+    --ssl-certfile panel.crt --ssl-keyfile panel.key
 ```
 
-За HTTPS-прокси добавьте `--secure-cookies --forwarded-allow-ips 127.0.0.1`. Подробнее в [SECURITY.md](SECURITY.md).
+За HTTPS-прокси вместо сертификата укажите `--secure-cookies --forwarded-allow-ips 127.0.0.1`. Обычный http на сетевом адресе требует `--insecure-http`, потому что пароль пойдёт по сети открытым текстом. Подробнее в [SECURITY.md](SECURITY.md).
 
 ### Параметры
 
@@ -213,7 +227,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-178 тестов: разбор чисел и штрихкодов, каждый формат файлов, выбор складов, каждое правило сопоставления, совпадения по названию один к одному, допуски, отчёты и файл корректировки 1С, CLI с кодами выхода, все страницы и действия панели, демо с известным ответом, клиент OData на имитации 1С и тест-атака на каждую меру защиты (поддельные формы, чужие Origin и Host, zip-бомба, billion laughs, XXE, подстановка формул, блокировка входа). GitHub Actions гоняет их на Linux и Windows с Python 3.11, 3.12 и 3.13, плюс `pip-audit`.
+192 теста: разбор чисел и штрихкодов, каждый формат файлов, выбор складов, каждое правило сопоставления, совпадения по названию один к одному, допуски, отчёты и файл корректировки 1С, CLI с кодами выхода, все страницы и действия панели, демо с известным ответом, клиент OData на имитации 1С и тест-атака на каждую меру защиты (поддельные формы, чужие Origin и Host, zip-бомба, billion laughs, XXE, подстановка формул, блокировка входа). GitHub Actions гоняет их на Linux и Windows с Python 3.11, 3.12 и 3.13, плюс `pip-audit`.
 
 ## Структура
 

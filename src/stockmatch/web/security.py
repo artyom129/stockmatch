@@ -35,6 +35,7 @@ CSRF_COOKIE = "sm_csrf"
 CSRF_FIELD = "csrf_token"
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"]
 PUBLIC_PATHS = ("/login", "/health", "/static/")
+PUBLIC_MAX_BODY = 16 * 1024  # a login form is a few hundred bytes
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; "
@@ -137,11 +138,17 @@ class Sessions:
     """Signed, expiring session tokens. The key includes the password hash, so a
     password change logs everybody out."""
 
-    def __init__(self, config: SecurityConfig):
+    def __init__(self, config: SecurityConfig, store=None):
         self.config = config
         self._key = hashlib.sha256(config.secret + (config.password_hash or "").encode()).digest()
         self._revoked: dict[str, float] = {}
         self._lock = threading.Lock()
+        # With a store, logout survives a restart (a stable STOCKMATCH_SECRET would
+        # otherwise bring a logged-out cookie back to life).
+        self._store = store
+        if store is not None:
+            self._revoked.update(store.revoked_sessions(time.time()
+                                                        - config.session_hours * 3600))
 
     def _sign(self, body: str) -> str:
         return hmac.new(self._key, body.encode(), hashlib.sha256).hexdigest()
@@ -169,6 +176,8 @@ class Sessions:
         if not token or token.count(".") != 2:
             return
         now = time.time()
+        if self._store is not None:
+            self._store.revoke_session(token.split(".")[1], now)
         with self._lock:
             self._revoked[token.split(".")[1]] = now
             horizon = now - self.config.session_hours * 3600
@@ -189,6 +198,37 @@ class LoginLimiter:
         while queue and queue[0] < now - self.config.lockout_seconds:
             queue.popleft()
 
+    def begin(self, address: str) -> tuple[int, float]:
+        """Check the limit and book this attempt as a failure in one locked step.
+
+        Booking it before the slow password check means parallel requests cannot all
+        pass the check during the scrypt window. Returns (seconds to wait, ticket).
+        """
+        now = time.time()
+        with self._lock:
+            queue = self._failures.setdefault(address, deque())
+            self._trim(queue, now)
+            self._trim(self._all, now)
+            if len(queue) >= self.config.max_failures:
+                return int(queue[0] + self.config.lockout_seconds - now) + 1, 0.0
+            if len(self._all) >= self.config.max_failures * 10:
+                return int(self._all[0] + self.config.lockout_seconds - now) + 1, 0.0
+            queue.append(now)
+            self._all.append(now)
+            if len(self._failures) > 10_000:  # do not let random addresses grow memory
+                self._failures = {address: queue}
+        return 0, now
+
+    def succeed(self, address: str, ticket: float) -> None:
+        """The password was right: drop this address's failures and the booked attempt."""
+        with self._lock:
+            self._failures.pop(address, None)
+            try:
+                self._all.remove(ticket)
+            except ValueError:
+                pass
+
+    # Kept for callers and tests that count a failure directly.
     def retry_after(self, address: str) -> int:
         now = time.time()
         with self._lock:
@@ -200,18 +240,6 @@ class LoginLimiter:
             if len(self._all) >= self.config.max_failures * 10:
                 return int(self._all[0] + self.config.lockout_seconds - now) + 1
         return 0
-
-    def fail(self, address: str) -> None:
-        now = time.time()
-        with self._lock:
-            self._failures.setdefault(address, deque()).append(now)
-            self._all.append(now)
-            if len(self._failures) > 10_000:  # do not let random addresses grow memory
-                self._failures.clear()
-
-    def succeed(self, address: str) -> None:
-        with self._lock:
-            self._failures.pop(address, None)
 
 
 # --- ASGI middleware ---------------------------------------------------------
@@ -274,6 +302,15 @@ class GuardMiddleware:
         if method not in ("GET", "HEAD", "OPTIONS") and not _same_origin_scope(scope):
             await _plain(send, 403, "Cross-site request refused")
             return
+        fetch_site = _header(scope, b"sec-fetch-site")
+        if (method in ("GET", "HEAD") and fetch_site == "cross-site"
+                and not path.startswith("/static/")
+                and (_header(scope, b"sec-fetch-mode") != "navigate"
+                     or path.endswith((".xlsx", ".csv", ".json")))):
+            # Another site's <img> or fetch() must not make this panel re-read and
+            # reconcile stored files on its behalf. A link a person clicks still works.
+            await _plain(send, 403, "Cross-site request refused")
+            return
 
         cookies = _cookies(scope)
         csrf = cookies.get(CSRF_COOKIE, "")
@@ -282,7 +319,8 @@ class GuardMiddleware:
             csrf = new_csrf = secrets.token_urlsafe(32)
         scope.setdefault("state", {})["csrf"] = csrf
 
-        authed = not self.config.auth_enabled or self.sessions.valid(cookies.get(SESSION_COOKIE))
+        has_session = self.sessions.valid(cookies.get(SESSION_COOKIE))
+        authed = not self.config.auth_enabled or has_session
         scope["state"]["authed"] = authed
         scope["state"]["auth_enabled"] = self.config.auth_enabled
         if not authed and not path.startswith(PUBLIC_PATHS):
@@ -296,7 +334,12 @@ class GuardMiddleware:
             return
 
         received = 0
-        limit = self.config.max_body
+        # Before login only a small body is accepted: nobody parses 200 MB for a stranger.
+        limit = self.config.max_body if (has_session or not self.config.auth_enabled) \
+            else PUBLIC_MAX_BODY
+        if length is not None and length.isdigit() and int(length) > limit:
+            await _plain(send, 413, "Request too large")
+            return
 
         async def limited_receive():
             nonlocal received

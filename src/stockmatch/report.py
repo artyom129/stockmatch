@@ -161,7 +161,7 @@ def write_excel(result: Result, path):
         cell.fill = HEADER_FILL
     for item in summarize(result):
         summary_sheet.append([
-            item.channel.label, ", ".join(item.warehouses), item.rows, item.checked,
+            item.channel.label, _safe(", ".join(item.warehouses)), item.rows, item.checked,
             *[item.counts[s] for s in Status], _num(item.units_short), _num(item.units_over),
             _num(item.units_missing), _num(item.amount_short), _num(item.amount_over),
             _num(item.amount_missing), _num(item.net_amount), item.missing_cost])

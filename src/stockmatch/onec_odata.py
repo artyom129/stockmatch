@@ -207,7 +207,8 @@ def fetch_stock(settings: ODataSettings, at: datetime) -> list[dict]:
                          "Штрихкод,Номенклатура_Key", "Штрихкод", optional=True)
     for row in found or []:
         key = _guid(row.get("Номенклатура_Key"))
-        code = str(row.get("Штрихкод") or "").strip()
+        # A barcode is digits; anything else (a formula, a note) is not a code.
+        code = "".join(c for c in str(row.get("Штрихкод") or "") if c.isascii() and c.isdigit())
         if key and code and (key not in barcodes or code < barcodes[key]):
             barcodes[key] = code
 
@@ -268,6 +269,5 @@ def write_stock_csv(rows: list[dict], path: Path | str) -> Path:
         writer = csv.DictWriter(handle, HEADERS, delimiter=";")
         writer.writeheader()
         for row in rows:
-            writer.writerow({k: _safe(v) if k in ("sku", "name", "warehouse") else v
-                             for k, v in row.items()})
+            writer.writerow({k: _safe(v) if isinstance(v, str) else v for k, v in row.items()})
     return path
